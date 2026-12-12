@@ -69,15 +69,22 @@ const STORE_KEY = "nexusState.v2";
 let S = seedState();
 S.online = false;
 S.provider = "built-in";
+S.aiProviders = {};
+S.aiSelection = { provider: "openai", model: "gpt-4.1-mini" };
+S.theme = "dark";
 let currentPage = "dashboard";
+let currentUser = null;
+const AUTH_KEY = "nexusAuthToken";
+let authToken = localStorage.getItem(AUTH_KEY) || "";
 let empFilter = "all", empQuery = "", taskFilter = "all", taskQuery = "";
 let wfDraft = null;
 
 function persist() {
-  try { const { online, provider, ...data } = S; localStorage.setItem(STORE_KEY, JSON.stringify(data)); } catch (_) { /* storage unavailable */ }
+  try { const { online, provider, aiProviders, ...data } = S; localStorage.setItem(STORE_KEY, JSON.stringify(data)); } catch (_) { /* storage unavailable */ }
 }
 function loadLocal() {
   try {
+    S.theme = localStorage.getItem("nexusTheme") || "dark"; document.documentElement.dataset.theme = S.theme;
     const raw = JSON.parse(localStorage.getItem(STORE_KEY) || "null");
     if (raw && typeof raw === "object") Object.assign(S, seedState(), raw);
   } catch (_) { /* ignore corrupt data */ }
@@ -85,7 +92,7 @@ function loadLocal() {
 
 /* ---------- API layer ---------- */
 async function api(path, options = {}) {
-  const res = await fetch(`/api${path}`, { headers: { "Content-Type": "application/json" }, ...options, body: options.body ? JSON.stringify(options.body) : undefined });
+  const res = await fetch(`/api${path}`, { headers: { "Content-Type": "application/json", ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}) }, ...options, body: options.body ? JSON.stringify(options.body) : undefined });
   if (res.status === 204) return null;
   const data = await res.json().catch(() => ({}));
   if (!res.ok) { const err = new Error(data.error || `Request failed (${res.status})`); err.status = res.status; throw err; }
@@ -273,7 +280,7 @@ function chatBubble(m) {
 }
 function renderCommand() {
   const welcome = { role: "assistant", text: "Welcome to NEXUS AI. Tell me what you want your company to accomplish and I will route it to the right employee and create the task." };
-  return `${heading("Command center", "Give instructions to your AI company and coordinate work.")}<div class="command-layout"><section class="panel chat-panel"><div class="panel-head"><div><h3>Company assistant</h3><p>Maya · Chief AI Officer</p></div><span class="status online">Ready</span></div><div class="chat-messages" id="chatMessages">${[welcome, ...S.chat].map(chatBubble).join("")}</div><form class="chat-input" id="chatForm"><input id="chatInput" placeholder="e.g. Build a landing page for our new product" autocomplete="off"><button aria-label="Send message">${icon("send")}</button></form></section><aside class="panel"><div class="panel-head"><h3>Company context</h3></div><div class="setting-row"><span>AI engine<small>${S.provider === "openai" ? "OpenAI-compatible provider" : "Built-in task planner"}</small></span><span class="status ${S.provider === "openai" ? "online" : "pending"}">${S.provider === "openai" ? "Live" : "Built-in"}</span></div><div class="setting-row"><span>AI employees<small>${S.employees.length} configured</small></span></div><div class="setting-row"><span>Open tasks<small>${S.tasks.filter(t => t.status !== "completed").length} in progress or pending</small></span></div><div class="setting-row"><span>Pending approvals<small>${S.approvals.length} requests</small></span></div><p class="muted" style="font-size:10px;line-height:1.6">Messages are sent to your NEXUS API. Set <code>OPENAI_API_KEY</code> on the server to switch from the built-in planner to a real language model.</p></aside></div>`;
+  return `${heading("Command center", "Give instructions to your AI company and coordinate work.")}<div class="command-layout"><section class="panel chat-panel"><div class="panel-head"><div><h3>Company assistant</h3><p>Maya · Chief AI Officer</p></div><span class="status online">Ready</span></div><div class="chat-messages" id="chatMessages">${[welcome, ...S.chat].map(chatBubble).join("")}</div><form class="chat-input" id="chatForm"><input id="chatInput" placeholder="e.g. Build a landing page for our new product" autocomplete="off"><button aria-label="Send message">${icon("send")}</button></form></section><aside class="panel"><div class="panel-head"><h3>Company context</h3></div><div class="setting-row"><span>AI engine<small>${S.provider && S.provider !== "built-in" ? `${S.provider} · ${S.aiSelection?.model || "model selected"}` : "Built-in task planner"}</small></span><span class="status ${S.provider && S.provider !== "built-in" ? "online" : "pending"}">${S.provider && S.provider !== "built-in" ? "Live" : "Built-in"}</span></div><div class="setting-row"><span>AI employees<small>${S.employees.length} configured</small></span></div><div class="setting-row"><span>Open tasks<small>${S.tasks.filter(t => t.status !== "completed").length} in progress or pending</small></span></div><div class="setting-row"><span>Pending approvals<small>${S.approvals.length} requests</small></span></div><p class="muted" style="font-size:10px;line-height:1.6">Messages are sent to your NEXUS API. Choose a provider and model in Settings. Configure its API key on the server to use a live model.</p></aside></div>`;
 }
 function renderActivity() {
   return `${heading("Live activity", "A timeline of employee actions and company events.")}<section class="panel"><div class="panel-head"><h3>Recent company events</h3><span class="status online">${S.online ? "Live" : "Offline"}</span></div>${activityItems(40)}</section>`;
@@ -288,9 +295,15 @@ function renderAnalytics() {
   const byStatus = ["pending", "in-progress", "completed"].map(s => [s, S.tasks.filter(t => t.status === s).length]);
   return `${heading("Analytics", "Understand workforce activity and AI operations.")}<div class="stats-grid">${stat("Tasks created", total, "In this workspace", "list-checks")}${stat("Completion rate", total ? Math.round(done / total * 100) + "%" : "—", "Across all projects", "check-circle")}${stat("Active employees", S.employees.filter(e => e.status !== "paused").length, "Available workforce", "users")}${stat("Open approvals", S.approvals.length, "Awaiting decision", "shield-check")}</div><div class="dashboard-grid"><div class="panel"><div class="panel-head"><h3>Task volume by department</h3><p>Based on task assignees</p></div>${DEPARTMENTS.map((d, i) => `<div class="department-row"><div class="dept-line"><span class="dept-title">${d}</span><span class="dept-meta">${perDept[i]} tasks</span></div><div class="bar"><span style="width:${Math.max(3, perDept[i] / max * 100)}%"></span></div></div>`).join("")}</div><div class="panel"><div class="panel-head"><h3>Tasks by status</h3></div>${byStatus.map(([s, n]) => `<div class="department-row"><div class="dept-line"><span class="dept-title">${status(s)}</span><span class="dept-meta">${n} tasks</span></div><div class="bar"><span style="width:${total ? Math.max(3, n / total * 100) : 3}%"></span></div></div>`).join("")}</div></div>`;
 }
+function renderAdminPanels() {
+  if (currentUser?.role !== "admin") return "";
+  return `<section class="panel"><div class="panel-head"><h3>AI provider API keys</h3><span class="status online">Admin only</span></div><p class="muted" style="font-size:11px">Keys are encrypted before database storage and are never returned to the browser.</p>${["openai","groq","gemini"].map(p=>`<div class="key-config"><label class="config-label">${p.toUpperCase()} API key<input id="key-${p}" type="password" autocomplete="new-password" placeholder="${S.aiProviders?.[p]?.configured?"Saved · enter a new key to replace":"Paste API key"}"></label><div class="toolbar"><button class="btn secondary" data-action="save-key" data-provider="${p}">Save key</button><button class="btn secondary" data-action="remove-key" data-provider="${p}">Remove</button><span class="status ${S.aiProviders?.[p]?.configured?"online":"pending"}">${S.aiProviders?.[p]?.configured?"Configured":"Not configured"}</span></div></div>`).join("")}</section><section class="panel"><div class="panel-head"><h3>Account management</h3><span class="status online">Administrator</span></div><form id="createUserForm" class="admin-user-form"><label class="config-label">Full name<input name="name" required maxlength="80"></label><label class="config-label">Email<input name="email" type="email" required></label><label class="config-label">Temporary password<input name="password" type="password" required minlength="12" autocomplete="new-password" placeholder="At least 12 characters"></label><button class="btn primary" type="submit">Create account</button></form><div id="adminUsers" class="admin-users">Loading accounts…</div></section>`;
+}
 function renderSettings() {
   const row = (key, label, sub) => `<div class="setting-row"><span>${label}<small>${sub}</small></span><input type="checkbox" class="toggle" data-setting="${key}" ${S.settings[key] ? "checked" : ""}></div>`;
-  return `${heading("Settings", "Configure your workspace and orchestration preferences.")}<div class="settings-grid"><section class="panel"><div class="panel-head"><h3>Company preferences</h3></div>${row("autoAssign", "Automatic task assignment", "Maya turns Command Center requests into tasks.")}${row("requireApproval", "Require CEO approval for external actions", "Pause sensitive actions until approved.")}${row("notifications", "Real-time notifications", "Show approvals and activity in the notification bell.")}${row("parallel", "Allow parallel execution", "Run independent tasks simultaneously.")}</section><section class="panel"><div class="panel-head"><h3>AI provider configuration</h3></div><div class="setting-row"><span>Provider<small>OpenAI-compatible provider</small></span><span class="status ${S.provider === "openai" ? "online" : "pending"}">${S.provider === "openai" ? "Connected" : "Using built-in planner"}</span></div><div class="setting-row"><span>Storage<small>${S.online ? "Server database" : "Browser only"}</small></span><span class="status ${S.online ? "online" : "pending"}">${S.online ? "API connected" : "Offline demo"}</span></div><p class="muted" style="font-size:10px;line-height:1.6">Never place private API keys in frontend JavaScript. Store credentials in server-side environment variables.</p><div class="toolbar" style="margin:12px 0 0"><button class="btn secondary" data-action="provider-info">Provider setup guide</button><button class="btn secondary danger-text" data-action="reset-data">${icon("rotate-ccw")} Reset demo data</button></div></section></div>`;
+  const providerOptions = [{id:"openai",name:"OpenAI"},{id:"groq",name:"Groq"},{id:"gemini",name:"Google Gemini"}];
+  const provider = S.aiSelection?.provider || "openai", models = S.aiProviders?.[provider]?.models || ({openai:["gpt-4.1-mini","gpt-4.1","gpt-4o-mini"],groq:["llama-3.3-70b-versatile","llama-3.1-8b-instant","openai/gpt-oss-120b"],gemini:["gemini-2.5-flash","gemini-2.5-pro","gemini-2.0-flash"]}[provider]);
+  return `${heading("Settings", "Configure your workspace, AI engine and appearance.")}<div class="settings-grid"><section class="panel"><div class="panel-head"><h3>Company preferences</h3></div>${row("autoAssign", "Automatic task assignment", "Maya turns Command Center requests into tasks.")}${row("requireApproval", "Require CEO approval for external actions", "Pause sensitive actions until approved.")}${row("notifications", "Real-time notifications", "Show approvals and activity in the notification bell.")}${row("parallel", "Allow parallel execution", "Run independent tasks simultaneously.")}</section><section class="panel"><div class="panel-head"><h3>AI provider & model</h3></div><label class="config-label">Provider<select id="aiProvider">${providerOptions.map(p=>`<option value="${p.id}" ${provider===p.id?"selected":""}>${p.name}${S.aiProviders?.[p.id]?.configured?" · Connected":" · Key required"}</option>`).join("")}</select></label><label class="config-label">Model<select id="aiModel">${models.map(m=>`<option value="${esc(m)}" ${S.aiSelection?.model===m?"selected":""}>${esc(m)}</option>`).join("")}</select></label><button class="btn secondary" data-action="refresh-models" data-provider="${provider}">↻ Refresh latest models</button><p class="muted" style="font-size:10px;line-height:1.6">Models load from the provider's live catalogue. API keys are configured below by the administrator.</p><div class="setting-row"><span>API status<small>${S.aiProviders?.[provider]?.configured?"Key detected on server":"Provider key not configured"}</small></span><span class="status ${S.aiProviders?.[provider]?.configured?"online":"pending"}">${S.aiProviders?.[provider]?.configured?"Ready":"Setup needed"}</span></div><div class="setting-row"><span>Storage<small>${S.online ? "Server database" : "Browser only"}</small></span><span class="status ${S.online ? "online" : "pending"}">${S.online ? "API connected" : "Offline demo"}</span></div></section><section class="panel"><div class="panel-head"><h3>Appearance</h3></div><label class="config-label">Workspace theme<select id="themeSelect"><option value="dark" ${S.theme!=="light"?"selected":""}>Midnight dark</option><option value="light" ${S.theme==="light"?"selected":""}>Clean light</option><option value="ocean" ${S.theme==="ocean"?"selected":""}>Ocean blue</option><option value="violet" ${S.theme==="violet"?"selected":""}>Violet</option><option value="emerald" ${S.theme==="emerald"?"selected":""}>Emerald</option></select></label><p class="muted" style="font-size:10px">Changes apply across the whole workspace and are saved in this browser.</p></section><section class="panel"><div class="panel-head"><h3>Workspace tools</h3></div><div class="toolbar"><button class="btn secondary" data-action="provider-info">Provider setup guide</button><button class="btn secondary danger-text" data-action="reset-data">${icon("rotate-ccw")} Reset demo data</button></div></section>${renderAdminPanels()}</div>`;
 }
 
 const officeSpots = [{ x: 18, y: 24 }, { x: 36, y: 24 }, { x: 18, y: 46 }, { x: 36, y: 46 }, { x: 70, y: 22 }, { x: 85, y: 22 }, { x: 70, y: 47 }, { x: 85, y: 47 }];
@@ -429,7 +442,7 @@ async function sendChat(message) {
   box.scrollTop = box.scrollHeight;
   let result;
   if (S.online) {
-    try { result = await api("/chat", { method: "POST", body: { message } }); if (result.task) S.tasks.push(result.task); await refreshActivity(); }
+    try { result = await api("/chat", { method: "POST", body: { message, provider: S.aiSelection?.provider, model: S.aiSelection?.model } }); if (result.task) S.tasks.push(result.task); await refreshActivity(); }
     catch (e) { goOffline(e); }
   }
   if (!result) {
@@ -462,7 +475,7 @@ function openProfileMenu(anchor) {
   if (existing) return existing.remove();
   const panel = document.createElement("div");
   panel.className = "popover"; panel.id = "profilePanel";
-  panel.innerHTML = `<button class="pop-item" data-page="settings"><span class="activity-icon">${icon("settings")}</span><div><b>Settings</b><small>Workspace preferences</small></div></button><button class="pop-item" data-action="reset-data"><span class="activity-icon" style="background:#40262e;color:#f28c95">${icon("rotate-ccw")}</span><div><b>Reset demo data</b><small>Restore starter workspace</small></div></button>`;
+  panel.innerHTML = `<button class="pop-item" data-page="settings"><span class="activity-icon">${icon("settings")}</span><div><b>Settings</b><small>Workspace preferences</small></div></button><button class="pop-item" data-action="reset-data"><span class="activity-icon" style="background:#40262e;color:#f28c95">${icon("rotate-ccw")}</span><div><b>Reset demo data</b><small>Restore starter workspace</small></div></button><button class="pop-item" data-action="logout"><span class="activity-icon">${icon("log-out")}</span><div><b>Sign out</b><small>End this session</small></div></button>`;
   document.body.appendChild(panel);
   const r = anchor.getBoundingClientRect();
   panel.style.left = `${r.left}px`; panel.style.bottom = `${window.innerHeight - r.top + 8}px`; panel.style.top = "auto";
@@ -470,7 +483,7 @@ function openProfileMenu(anchor) {
 }
 function closePopovers() { $("#notifPanel")?.remove(); $("#profilePanel")?.remove(); }
 
-async function runAction(action) {
+async function runAction(action, source = null) {
   if (action === "add-employee") openEmployeeModal();
   else if (action === "new-task") newTaskDialog();
   else if (action === "new-project") newProjectDialog();
@@ -481,6 +494,11 @@ async function runAction(action) {
   else if (action === "rename-workflow") dialog({ title: "Rename workflow", fields: [{ name: "name", label: "Workflow name", required: true, value: wfDraft.name }], onSubmit: v => { wfDraft.name = v.name.trim(); render("workflow"); } });
   else if (action === "office-tour") toast("Welcome to NEXUS HQ. Select an employee to inspect their workstation.");
   else if (action === "provider-info") dialog({ title: "Connect an AI provider", subtitle: "Server-side setup", body: `<p class="muted" style="font-size:12px;line-height:1.7">1. In Vercel (Project Settings → Environment Variables) or your local <code>.env</code>, set <code>OPENAI_API_KEY</code>.<br>2. Optionally set <code>OPENAI_MODEL</code> and <code>OPENAI_BASE_URL</code> for any OpenAI-compatible provider.<br>3. Redeploy or restart. Command Center will switch from the built-in planner to your model automatically.<br><br>Keys stay on the server and are never exposed to the browser.</p>` });
+  else if (action === "save-key") { const provider = source?.dataset.provider; const field = document.getElementById(`key-${provider}`); if (!field?.value.trim()) return toast("Enter an API key first"); await api(`/admin/ai-keys/${provider}`, { method: "PUT", body: { apiKey: field.value.trim() } }); field.value = ""; const data = await api("/bootstrap"); S.aiProviders = data.aiProviders; render("settings"); toast(`${provider} key saved securely`); }
+  else if (action === "remove-key") { const provider = source?.dataset.provider; await api(`/admin/ai-keys/${provider}`, { method: "DELETE" }); const data = await api("/bootstrap"); S.aiProviders = data.aiProviders; render("settings"); toast(`${provider} key removed`); }
+  else if (action === "refresh-models") { const provider = source?.dataset.provider; const data = await api(`/ai/models/${provider}`); S.aiProviders[provider] = { ...(S.aiProviders[provider] || {}), configured: true, models: data.models }; if (!data.models.includes(S.aiSelection?.model)) S.aiSelection.model = data.models[0] || ""; render("settings"); toast(`${data.models.length} models loaded`); }
+  else if (action === "logout") { localStorage.removeItem(AUTH_KEY); authToken = ""; location.reload(); }
+  else if (action === "delete-user") { const id = source?.dataset.userId; confirmBox("Remove account?", "This user will no longer be able to sign in.", async () => { await api(`/admin/users/${id}`, { method: "DELETE" }); await loadAdminUsers(); toast("Account removed"); }, "Remove"); }
   else if (action === "reset-data") confirmBox("Reset demo data?", "This restores the starter employees, tasks, projects and approvals.", async () => {
     if (S.online) { try { await api("/reset", { method: "POST" }); } catch (e) { goOffline(e); } }
     const keep = { online: S.online, provider: S.provider };
@@ -495,11 +513,11 @@ document.addEventListener("click", async e => {
   try {
     const bell = t.closest("[data-bell]"); if (bell) return openNotifications(bell);
     const more = t.closest("[data-profile-more]"); if (more) return openProfileMenu(more);
-    const nav = t.closest("[data-page]"); if (nav) { closePopovers(); render(nav.dataset.page); $("#sidebar").classList.remove("open"); return; }
+    const nav = t.closest("[data-page]"); if (nav) { closePopovers(); render(nav.dataset.page); if (nav.dataset.page === "settings") loadAdminUsers(); $("#sidebar").classList.remove("open"); return; }
     const edit = t.closest("[data-edit]"); if (edit) return openEmployeeModal(S.employees.find(x => x.id == edit.dataset.edit));
     const tog = t.closest("[data-toggle]");
     if (tog) { const emp = S.employees.find(x => x.id == tog.dataset.toggle); await updateRecord("employees", emp.id, { status: emp.status === "paused" ? "online" : "paused" }, ["pause", x => `${x.name} is now ${x.status}`]); render(); return toast("Employee status updated"); }
-    const act = t.closest("[data-action]"); if (act) { closePopovers(); return await runAction(act.dataset.action); }
+    const act = t.closest("[data-action]"); if (act) { closePopovers(); return await runAction(act.dataset.action, act); }
     const person = t.closest("[data-office-employee]");
     if (person) { const emp = S.employees.find(x => x.id == person.dataset.officeEmployee); if (emp) dialog({ title: `${emp.name} · ${emp.role}`, subtitle: `${emp.department} department`, body: `<div class="setting-row"><span>Status</span>${status(emp.status)}</div><div class="setting-row"><span>AI model</span><b>${esc(emp.model)}</b></div><div class="setting-row"><span>Tasks handled</span><b>${emp.tasks}</b></div><p class="muted" style="font-size:12px;line-height:1.6">${esc(emp.instructions || "No custom instructions.")}</p>` }); return; }
     const ap = t.closest("[data-approve]"); if (ap) { await decideApproval(ap.dataset.approve, "approved"); render(); return toast("Approved"); }
@@ -549,7 +567,19 @@ document.addEventListener("change", async e => {
     }
   } catch (err) { toast(err.message || "Something went wrong"); }
 });
+document.addEventListener("change", e => {
+  if (e.target.id === "aiProvider") {
+    const provider = e.target.value;
+    S.aiSelection = { provider, model: ({openai:"gpt-4.1-mini",groq:"llama-3.3-70b-versatile",gemini:"gemini-2.5-flash"})[provider] };
+    render("settings"); persist(); api(`/ai/models/${provider}`).then(data => { S.aiProviders[provider] = { ...(S.aiProviders[provider] || {}), configured: true, models: data.models }; S.aiSelection.model = data.models[0] || ""; render("settings"); }).catch(err => toast(err.message)); toast("AI provider selected");
+  }
+  if (e.target.id === "aiModel") { S.aiSelection = { ...(S.aiSelection || {}), model: e.target.value }; persist(); toast("AI model selected"); }
+  if (e.target.id === "themeSelect") { S.theme = e.target.value; document.documentElement.dataset.theme = S.theme; localStorage.setItem("nexusTheme", S.theme); persist(); toast("Theme applied"); }
+});
+
 document.addEventListener("submit", async e => {
+  if (e.target.id === "loginForm") { e.preventDefault(); const form = e.target; try { const data = await api("/auth/login", { method: "POST", body: { email: form.email.value.trim(), password: form.password.value } }); authToken = data.token; localStorage.setItem(AUTH_KEY, authToken); location.reload(); } catch (err) { showLogin(err.message); } return; }
+  if (e.target.id === "createUserForm") { e.preventDefault(); const form = e.target; try { await api("/admin/users", { method: "POST", body: { name: form.name.value.trim(), email: form.email.value.trim(), password: form.password.value } }); form.reset(); await loadAdminUsers(); toast("Account created"); } catch (err) { toast(err.message); } return; }
   if (e.target.id !== "chatForm") return;
   e.preventDefault();
   const input = $("#chatInput"), msg = input.value.trim();
@@ -580,21 +610,38 @@ $("#cancelModal").onclick = closeModal;
 $("#modalBackdrop").addEventListener("click", e => { if (e.target.id === "modalBackdrop") closeModal(); });
 $("#menuBtn").addEventListener("click", () => $("#sidebar").classList.toggle("open"));
 
+/* ---------- Authentication ---------- */
+function showLogin(message = "") {
+  document.body.classList.add("auth-locked");
+  let layer = document.getElementById("authLayer");
+  if (!layer) { layer = document.createElement("div"); layer.id = "authLayer"; document.body.appendChild(layer); }
+  layer.innerHTML = `<div class="auth-card"><div class="auth-brand">NEXUS <span>AI</span></div><p class="auth-eyebrow">SECURE WORKSPACE</p><h1>Welcome back</h1><p class="muted">Sign in with an account created by the administrator.</p>${message ? `<div class="auth-error">${esc(message)}</div>` : ""}<form id="loginForm"><label class="config-label">Email address<input name="email" type="email" required autocomplete="username" placeholder="you@example.com"></label><label class="config-label">Password<input name="password" type="password" required autocomplete="current-password"></label><button class="btn primary auth-submit" type="submit">Sign in</button></form><small>Public registration is disabled. Ask the administrator for an account.</small></div>`;
+}
+async function loadAdminUsers() {
+  const target = document.getElementById("adminUsers"); if (!target || currentUser?.role !== "admin") return;
+  try { const users = await api("/admin/users"); target.innerHTML = `<h4>Accounts (${users.length})</h4>${users.map(u=>`<div class="admin-user"><span><b>${esc(u.name)}</b><small>${esc(u.email)} · ${esc(u.role)}</small></span>${u.role === "admin" ? "<span class=\"status online\">Protected</span>" : `<button class="btn secondary" data-action="delete-user" data-user-id="${esc(u.id)}">Remove</button>`}</div>`).join("")}`; } catch (e) { target.textContent = e.message; }
+}
+
 /* ---------- Boot ---------- */
 async function boot() {
   loadLocal();
-  render();
+  if (!authToken) { showLogin(); const splash = $("#splash"); splash?.remove(); return; }
   try {
+    const me = await api("/auth/me"); currentUser = me.user;
     const data = await api("/bootstrap");
-    S = Object.assign(S, data, { online: true, provider: data.aiProvider });
-    persist();
-  } catch (_) { S.online = false; }
+    S = Object.assign(S, data, { online: true, provider: data.aiProvider, aiProviders: data.aiProviders || {} });
+    currentUser = data.user || currentUser;
+    render();
+    if (currentUser?.role === "admin") loadAdminUsers();
+  } catch (error) {
+    localStorage.removeItem(AUTH_KEY); authToken = ""; showLogin(error.message || "Please sign in.");
+  }
   const splash = $("#splash"); if (splash) { splash.classList.add("hide"); setTimeout(() => splash.remove(), 400); }
-  render();
-  // Keep activity and approvals fresh while the tab is visible.
+  // Authenticated sessions only: keep workspace data fresh while the tab is visible.
   setInterval(async () => {
     if (!S.online || document.hidden || $("#dialogBackdrop") || $("#modalBackdrop.show")) return;
     try { const data = await api("/bootstrap"); Object.assign(S, { activity: data.activity, approvals: data.approvals, tasks: data.tasks, employees: data.employees }); if (["dashboard", "activity", "approvals", "office"].includes(currentPage)) render(); } catch (_) { /* retry next tick */ }
   }, 20000);
 }
+
 boot();

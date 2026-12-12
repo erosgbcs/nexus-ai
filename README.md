@@ -105,3 +105,18 @@ package.json
 ## License
 
 Starter project for personal development and customization.
+
+## Authentication, administrator, and AI provider setup
+
+The workspace now requires an account. Public sign-up is disabled. The only initial administrator is `gabrielagsamosam@gmail.com`; that account is provisioned on the first login request using `ADMIN_PASSWORD`. Only this administrator can create or remove user accounts and configure provider API keys.
+
+Before starting the server, copy `.env.example` to `.env` and set these required values:
+
+- `ADMIN_PASSWORD`: strong password for the initial administrator (at least 12 characters).
+- `SESSION_SECRET`: unique random secret, at least 24 characters.
+- `ENCRYPTION_KEY`: a different unique random secret, at least 24 characters. Keep this value unchanged after saving provider keys or the stored keys cannot be decrypted.
+- `DATABASE_URL`: required for persistent PostgreSQL storage on Vercel; local development can use the JSON store.
+
+Start with `npm install` and `npm start`. Sign in using the administrator email and the `ADMIN_PASSWORD` you configured. Open **Settings** to add OpenAI, Groq, or Gemini API keys. Keys are encrypted server-side and stored in the configured database; they are never sent back to the browser. Use **Refresh latest models** to retrieve the provider's current model list. The administrator can create accounts from the same Settings page. Give each new user their email and temporary password through a secure channel.
+
+Changing `ADMIN_PASSWORD` after the administrator account has already been created does not reset that account's password. Use a password reset workflow or update the account record securely if you need to rotate it. Never commit `.env` or expose API keys in frontend code.

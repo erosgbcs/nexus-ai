@@ -38,40 +38,49 @@ function localPlan(message, db) {
   };
 }
 
-async function openAiReply(message, db, history) {
-  const base = (process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '');
+const PROVIDERS = {
+  openai: { base: 'https://api.openai.com/v1', key: 'OPENAI_API_KEY', model: 'gpt-4.1-mini', models: ['gpt-4.1-mini', 'gpt-4.1', 'gpt-4o-mini'] },
+  groq: { base: 'https://api.groq.com/openai/v1', key: 'GROQ_API_KEY', model: 'llama-3.3-70b-versatile', models: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'openai/gpt-oss-120b'] },
+  gemini: { base: 'https://generativelanguage.googleapis.com/v1beta/openai', key: 'GEMINI_API_KEY', model: 'gemini-2.5-flash', models: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash'] }
+};
+
+async function providerReply(message, db, history, selection = {}) {
+  const providerName = Object.hasOwn(PROVIDERS, selection.provider) ? selection.provider : 'openai';
+  const provider = PROVIDERS[providerName];
+  const apiKey = process.env[provider.key];
+  if (!apiKey) throw new Error(`${providerName} is not configured. Add ${provider.key} to the server environment variables.`);
+  const model = typeof selection.model === 'string' && provider.models.includes(selection.model) ? selection.model : provider.model;
+  const base = (process.env[`${providerName.toUpperCase()}_BASE_URL`] || provider.base).replace(/\/$/, '');
   const roster = db.employees.map(e => `${e.name} (${e.role}, ${e.department}, ${e.status})`).join('; ');
   const system = `You are Maya, Chief AI Officer of NEXUS AI, a company of AI employees. Team: ${roster}. Open tasks: ${db.tasks.filter(t => t.status !== 'completed').length}. Pending approvals: ${db.approvals.length}. Reply concisely in plain text. Plan work and name which employee should own each step. You cannot execute external actions.`;
-  const messages = [{ role: 'system', content: system }, ...history.slice(-8), { role: 'user', content: message }];
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
+  const timer = setTimeout(() => controller.abort(), 30000);
   try {
     const response = await fetch(`${base}/chat/completions`, {
-      method: 'POST',
-      signal: controller.signal,
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
-      body: JSON.stringify({ model: process.env.OPENAI_MODEL || 'gpt-4.1-mini', messages, temperature: 0.4, max_tokens: 500 })
+      method: 'POST', signal: controller.signal,
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({ model, messages: [{ role: 'system', content: system }, ...history.slice(-8), { role: 'user', content: message }], temperature: 0.4, max_tokens: 900 })
     });
-    if (!response.ok) throw new Error(`Provider returned ${response.status}`);
+    if (!response.ok) {
+      const detail = await response.text().catch(() => '');
+      throw new Error(`${providerName} returned ${response.status}${detail ? `: ${detail.slice(0, 220)}` : ''}`);
+    }
     const json = await response.json();
-    const text = json.choices?.[0]?.message?.content?.trim();
-    if (!text) throw new Error('Provider returned an empty reply');
-    return text;
-  } finally {
-    clearTimeout(timer);
-  }
+    const reply = json.choices?.[0]?.message?.content?.trim();
+    if (!reply) throw new Error('The AI provider returned an empty reply.');
+    return { reply, provider: providerName, model };
+  } finally { clearTimeout(timer); }
 }
 
-async function respond(message, db) {
+async function respond(message, db, selection = {}) {
   const plan = localPlan(message, db);
-  if (!process.env.OPENAI_API_KEY) return plan;
   try {
     const history = db.chat.slice(-8).map(m => ({ role: m.role === 'user' ? 'user' : 'assistant', content: m.text }));
-    const reply = await openAiReply(message, db, history);
-    return { ...plan, reply, source: 'openai' };
+    const result = await providerReply(message, db, history, selection);
+    return { ...plan, ...result, source: result.provider };
   } catch (error) {
     console.error('AI provider error:', error.message);
-    return { ...plan, reply: `${plan.reply}\n\n(The AI provider was unreachable, so I used the built-in planner.)`, source: 'built-in-planner' };
+    return { ...plan, reply: `${plan.reply}\n\nAI provider error: ${error.message}`, source: 'built-in-planner', providerError: error.message };
   }
 }
 
@@ -107,4 +116,4 @@ async function executeTask(task, employee) {
   } finally { clearTimeout(timer); }
 }
 
-module.exports = { respond, pickAssignee, executeTask };
+module.exports = { respond, pickAssignee, executeTask, PROVIDERS };

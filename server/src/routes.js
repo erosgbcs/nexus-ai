@@ -1,6 +1,8 @@
 const express = require('express');
+const crypto = require('node:crypto');
 const { readStore, updateStore, resetStore } = require('./store');
-const { respond, executeTask } = require('./ai');
+const { respond, executeTask, PROVIDERS } = require('./ai');
+const { ADMIN_EMAIL, makePasswordHash, verifyPassword, signToken, verifyToken, encryptSecret, decryptSecret } = require('./security');
 
 const router = express.Router();
 
@@ -9,6 +11,97 @@ const TASK_STATUS = ['pending', 'in-progress', 'completed'];
 const PRIORITY = ['Low', 'Medium', 'High'];
 const text = (v, max = 400) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const bad = message => Object.assign(new Error(message), { status: 400 });
+const wrap = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+
+const authRequired = wrap(async (req, res, next) => {
+  const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+  const session = verifyToken(token);
+  if (!session) return res.status(401).json({ error: 'Please sign in again.' });
+  const db = await readStore();
+  const user = db.users.find(item => item.id === session.sub && item.email === session.email);
+  if (!user) return res.status(401).json({ error: 'Account no longer exists.' });
+  req.user = { id: user.id, email: user.email, name: user.name, role: user.role };
+  next();
+});
+const adminOnly = (req, res, next) => req.user?.role === 'admin' && req.user.email === ADMIN_EMAIL ? next() : res.status(403).json({ error: 'Only the designated administrator can perform this action.' });
+async function ensureAdmin() {
+  const password = process.env.ADMIN_PASSWORD;
+  if (!password || password.length < 12) throw Object.assign(new Error('Set ADMIN_PASSWORD to a strong password of at least 12 characters before signing in as admin.'), { status: 503 });
+  await updateStore(async db => {
+    let admin = db.users.find(u => u.email === ADMIN_EMAIL);
+    if (!admin) db.users.push({ id: 'admin', email: ADMIN_EMAIL, name: 'Administrator', role: 'admin', passwordHash: await makePasswordHash(password), createdAt: new Date().toISOString() });
+  });
+}
+
+router.post('/auth/login', wrap(async (req, res) => {
+  await ensureAdmin();
+  const email = text(req.body?.email, 254).toLowerCase();
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  const db = await readStore();
+  const user = db.users.find(u => u.email === email);
+  if (!user || !(await verifyPassword(password, user.passwordHash))) return res.status(401).json({ error: 'Invalid email or password.' });
+  const safe = { id: user.id, email: user.email, name: user.name, role: user.role };
+  res.json({ token: signToken(safe), user: safe });
+}));
+router.get('/auth/me', authRequired, (req, res) => res.json({ user: req.user }));
+router.post('/auth/logout', authRequired, (_req, res) => res.json({ ok: true }));
+router.use(authRequired);
+router.get('/admin/users', adminOnly, wrap(async (_req, res) => {
+  const db = await readStore();
+  res.json(db.users.map(({ id, email, name, role, createdAt }) => ({ id, email, name, role, createdAt })));
+}));
+router.post('/admin/users', adminOnly, wrap(async (req, res) => {
+  const name = text(req.body?.name, 80), email = text(req.body?.email, 254).toLowerCase(), password = typeof req.body?.password === 'string' ? req.body.password : '';
+  if (!name || !/^\S+@\S+\.\S+$/.test(email)) throw bad('Enter a valid name and email address.');
+  if (password.length < 12) throw bad('Password must contain at least 12 characters.');
+  if (email === ADMIN_EMAIL) throw bad('The administrator account is reserved.');
+  const user = await updateStore(async db => {
+    if (db.users.some(u => u.email === email)) throw Object.assign(bad('An account with this email already exists.'), { status: 409 });
+    const created = { id: crypto.randomUUID(), email, name, role: 'user', passwordHash: await makePasswordHash(password), createdAt: new Date().toISOString() };
+    db.users.push(created);
+    return { id: created.id, email, name, role: created.role, createdAt: created.createdAt };
+  });
+  res.status(201).json(user);
+}));
+router.delete('/admin/users/:id', adminOnly, wrap(async (req, res) => {
+  if (req.params.id === 'admin') throw bad('The administrator account cannot be deleted.');
+  const removed = await updateStore(db => { const i = db.users.findIndex(u => u.id === req.params.id && u.role !== 'admin'); if (i < 0) return false; db.users.splice(i, 1); return true; });
+  if (!removed) return res.status(404).json({ error: 'Account not found.' });
+  res.status(204).end();
+}));
+router.put('/admin/ai-keys/:provider', adminOnly, wrap(async (req, res) => {
+  const provider = req.params.provider;
+  if (!PROVIDERS[provider]) throw bad('Unsupported AI provider.');
+  const key = typeof req.body?.apiKey === 'string' ? req.body.apiKey.trim() : '';
+  if (key.length < 12 || key.length > 500) throw bad('Enter a valid API key.');
+  await updateStore(db => { db.aiKeys[provider] = encryptSecret(key); });
+  res.json({ provider, configured: true });
+}));
+router.delete('/admin/ai-keys/:provider', adminOnly, wrap(async (req, res) => {
+  if (!PROVIDERS[req.params.provider]) throw bad('Unsupported AI provider.');
+  await updateStore(db => { delete db.aiKeys[req.params.provider]; });
+  res.json({ provider: req.params.provider, configured: false });
+}));
+router.get('/ai/models/:provider', wrap(async (req, res) => {
+  const provider = PROVIDERS[req.params.provider];
+  if (!provider) throw bad('Unsupported AI provider.');
+  const db = await readStore();
+  let key = '';
+  try { key = db.aiKeys?.[req.params.provider] ? decryptSecret(db.aiKeys[req.params.provider]) : ''; } catch (_) {}
+  key = key || process.env[provider.key] || '';
+  if (!key) return res.status(400).json({ error: `Configure the ${req.params.provider} API key first.` });
+  const base = (process.env[`${req.params.provider.toUpperCase()}_BASE_URL`] || provider.base).replace(/\/$/, '');
+  let url = `${base}/models`, headers = { Authorization: `Bearer ${key}` };
+  if (req.params.provider === 'gemini') { url = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`; headers = {}; }
+  const response = await fetch(url, { headers, signal: AbortSignal.timeout(15000) });
+  if (!response.ok) throw Object.assign(new Error(`Provider model list failed (${response.status}). Check the API key and permissions.`), { status: 502 });
+  const payload = await response.json();
+  const models = req.params.provider === 'gemini'
+    ? (payload.models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent')).map(m => m.name.replace(/^models\//, '')).sort()
+    : (payload.data || []).map(m => m.id).filter(Boolean).sort();
+  res.json({ provider: req.params.provider, models });
+}));
+
 
 // Per-collection sanitizers: only whitelisted fields are ever stored.
 const schemas = {
@@ -64,8 +157,6 @@ function logActivity(db, icon, title, detail = '') {
   db.activity.unshift({ id: Date.now() + Math.floor(Math.random() * 1000), icon, title, detail, createdAt: new Date().toISOString() });
   db.activity = db.activity.slice(0, 100);
 }
-const wrap = fn => (req, res, next) => Promise.resolve(fn(req, res)).catch(next);
-
 router.get('/health', (_req, res) => res.json({ status: 'ok', service: 'nexus-api', aiProvider: process.env.OPENAI_API_KEY ? 'openai-compatible' : 'built-in-planner', timestamp: new Date().toISOString() }));
 
 router.get('/overview', wrap(async (_req, res) => {
@@ -76,7 +167,7 @@ router.get('/overview', wrap(async (_req, res) => {
 // Everything the dashboard needs in one request.
 router.get('/bootstrap', wrap(async (_req, res) => {
   const db = await readStore();
-  res.json({ employees: db.employees, tasks: db.tasks, approvals: db.approvals, projects: db.projects, activity: db.activity, workflow: db.workflow, settings: db.settings, chat: db.chat.slice(-50), aiProvider: process.env.OPENAI_API_KEY ? 'openai' : 'built-in' });
+  res.json({ user: _req.user, employees: db.employees, tasks: db.tasks, approvals: db.approvals, projects: db.projects, activity: db.activity, workflow: db.workflow, settings: db.settings, chat: db.chat.slice(-50), aiProvider: Object.keys(PROVIDERS).find(p => process.env[PROVIDERS[p].key]) || 'built-in', aiProviders: Object.fromEntries(Object.entries(PROVIDERS).map(([key, value]) => [key, { configured: Boolean(db.aiKeys?.[key] || process.env[value.key]), models: value.models }])) });
 }));
 
 for (const [collection, schema] of Object.entries(schemas)) {
@@ -252,7 +343,7 @@ router.post('/chat', wrap(async (req, res) => {
   const message = text(req.body?.message, 2000);
   if (!message) throw bad('message is required.');
   const db = await readStore();
-  const result = await respond(message, db);
+  const result = await respond(message, db, { provider: req.body?.provider, model: req.body?.model });
   let task = null;
   await updateStore(store => {
     const now = new Date().toISOString();
@@ -269,7 +360,7 @@ router.post('/chat', wrap(async (req, res) => {
       logActivity(store, 'users', `Maya assigned a task to ${task.assignee}`, task.title);
     }
   });
-  res.json({ reply: result.reply, source: result.source, task });
+  res.json({ reply: result.reply, source: result.source, provider: result.provider || 'built-in', model: result.model || null, providerError: result.providerError || null, task });
 }));
 
 router.post('/reset', wrap(async (_req, res) => { await resetStore(); res.json({ ok: true }); }));
