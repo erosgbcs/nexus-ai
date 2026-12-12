@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node server/src/index.js",
     "dev": "node --watch server/src/index.js",
-    "check": "node --check server/src/index.js && node --check server/src/app.js && node --check server/src/ratelimit.js && node --check server/src/security.js && node --check server/src/store.js && node --check server/src/routes.js && node --check server/src/tools.js && node --check server/src/ai.js && node --check app.js",
+    "check": "node --check server/src/index.js && node --check server/src/app.js && node --check server/src/ratelimit.js && node --check server/src/security.js && node --check server/src/store.js && node --check server/src/routes.js && node --check server/src/tools.js && node --check server/src/ai.js && node --check app.js && node --check office.js && node --check api/index.js",
     "vercel-build": "npm run check",
     "test": "node --test test/*.test.js"
   },

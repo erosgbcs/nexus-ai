@@ -19,46 +19,10 @@ const DEPT_INFO = {
 };
 const iso = minsAgo => new Date(Date.now() - minsAgo * 60000).toISOString();
 const seedState = () => ({
-  employees: [
-    { id: 1, name: "Maya", role: "Chief AI Officer", department: "Operations", model: "GPT-4.1", status: "online", instructions: "Coordinates the AI workforce and delegates work.", tasks: 24 },
-    { id: 2, name: "Alex", role: "Senior Developer", department: "Development", model: "GPT-4.1", status: "working", instructions: "Builds and maintains application code.", tasks: 38 },
-    { id: 3, name: "Sofia", role: "UI/UX Designer", department: "Design", model: "GPT-4.1", status: "online", instructions: "Creates accessible, polished interfaces.", tasks: 21 },
-    { id: 4, name: "Noah", role: "QA Engineer", department: "Quality Assurance", model: "GPT-4.1 mini", status: "idle", instructions: "Tests features and reports defects.", tasks: 17 },
-    { id: 5, name: "Ethan", role: "Research Analyst", department: "Research", model: "GPT-4.1", status: "working", instructions: "Researches topics and synthesizes findings.", tasks: 15 },
-    { id: 6, name: "Ava", role: "Marketing Specialist", department: "Marketing", model: "GPT-4.1 mini", status: "online", instructions: "Plans campaigns and creates marketing content.", tasks: 12 },
-    { id: 7, name: "Liam", role: "Database Engineer", department: "Development", model: "GPT-4.1", status: "idle", instructions: "Designs data models and database operations.", tasks: 19 },
-    { id: 8, name: "Zoe", role: "Documentation Writer", department: "Operations", model: "GPT-4.1 mini", status: "online", instructions: "Writes product and technical documentation.", tasks: 9 }
-  ],
-  tasks: [
-    { id: 1, title: "Implement portfolio homepage", project: "Company website", assignee: "Alex", status: "in-progress", priority: "High" },
-    { id: 2, title: "Review responsive layouts", project: "Company website", assignee: "Sofia", status: "pending", priority: "Medium" },
-    { id: 3, title: "Run authentication test suite", project: "Internal tools", assignee: "Noah", status: "pending", priority: "High" },
-    { id: 4, title: "Research competitor features", project: "Market research", assignee: "Ethan", status: "completed", priority: "Low" },
-    { id: 5, title: "Prepare product launch copy", project: "Product launch", assignee: "Ava", status: "in-progress", priority: "Medium" }
-  ],
-  approvals: [
-    { id: 1, title: "Approve homepage design", detail: "Sofia submitted the first design concept.", owner: "Sofia", type: "Design review" },
-    { id: 2, title: "Authorize dependency update", detail: "Alex requests approval for project dependencies.", owner: "Alex", type: "Code change" },
-    { id: 3, title: "Review research report", detail: "Ethan completed the competitor analysis.", owner: "Ethan", type: "Deliverable" }
-  ],
-  projects: [
-    { id: 1, name: "Company website", description: "Public-facing company portfolio and services.", progress: 72, color: "purple" },
-    { id: 2, name: "Internal tools", description: "Improve internal operations and workflows.", progress: 45, color: "blue" },
-    { id: 3, name: "Product launch", description: "Prepare launch assets and campaign materials.", progress: 28, color: "green" }
-  ],
-  activity: [
-    { id: 1, icon: "check", title: "Alex completed a development task", detail: "Portfolio homepage implementation", createdAt: iso(4) },
-    { id: 2, icon: "clock", title: "QA review is awaiting approval", detail: "Website testing report", createdAt: iso(18) },
-    { id: 3, icon: "play", title: "Ethan started a research task", detail: "Competitor feature analysis", createdAt: iso(32) },
-    { id: 4, icon: "users", title: "Maya assigned a new task", detail: "Design review workflow", createdAt: iso(60) }
-  ],
-  workflow: { name: "Website delivery workflow", nodes: [
-    { id: 1, type: "start", title: "CEO request", detail: "Project brief received" },
-    { id: 2, type: "step", title: "Maya · Project Manager", detail: "Plan and delegate tasks" },
-    { id: 3, type: "step", title: "Sofia · Designer", detail: "Create UI concept" },
-    { id: 4, type: "step", title: "Alex · Developer", detail: "Build application" },
-    { id: 5, type: "step", title: "Noah · QA Engineer", detail: "Validate deliverables" },
-    { id: 6, type: "end", title: "CEO approval", detail: "Review final output" }
+  employees: [], tasks: [], approvals: [], projects: [], activity: [],
+  workflow: { name: "My workflow", nodes: [
+    { id: 1, type: "start", title: "Request", detail: "Work request received" },
+    { id: 2, type: "end", title: "Approval", detail: "Review final output" }
   ] },
   settings: { autoAssign: true, requireApproval: true, notifications: true, parallel: true },
   chat: []
@@ -326,40 +290,28 @@ function renderSettings() {
   return `${heading("Settings", "Configure your workspace, AI engine and appearance.")}<div class="settings-grid"><section class="panel"><div class="panel-head"><h3>Company preferences</h3></div>${row("autoAssign", "Automatic task assignment", "Maya turns Command Center requests into tasks.")}${row("requireApproval", "Require CEO approval for external actions", "Pause sensitive actions until approved.")}${row("notifications", "Real-time notifications", "Show approvals and activity in the notification bell.")}${row("parallel", "Allow parallel execution", "Run independent tasks simultaneously.")}</section><section class="panel"><div class="panel-head"><h3>AI provider & model</h3></div><label class="config-label">Provider<select id="aiProvider">${providerOptions.map(p=>`<option value="${p.id}" ${provider===p.id?"selected":""}>${p.name}${S.aiProviders?.[p.id]?.configured?" · Connected":" · Key required"}</option>`).join("")}</select></label><label class="config-label">Model<select id="aiModel">${models.map(m=>`<option value="${esc(m)}" ${S.aiSelection?.model===m?"selected":""}>${esc(m)}</option>`).join("")}</select></label><button class="btn secondary" data-action="refresh-models" data-provider="${provider}">↻ Refresh latest models</button><p class="muted" style="font-size:10px;line-height:1.6">Models load from the provider's live catalogue. API keys are configured below by the administrator.</p><div class="setting-row"><span>API status<small>${S.aiProviders?.[provider]?.configured?"Key detected on server":"Provider key not configured"}</small></span><span class="status ${S.aiProviders?.[provider]?.configured?"online":"pending"}">${S.aiProviders?.[provider]?.configured?"Ready":"Setup needed"}</span></div><div class="setting-row"><span>Storage<small>${S.online ? "Server database" : "Browser only"}</small></span><span class="status ${S.online ? "online" : "pending"}">${S.online ? "API connected" : "Offline demo"}</span></div></section><section class="panel"><div class="panel-head"><h3>Workspace tools</h3></div><div class="toolbar"><button class="btn secondary" data-action="provider-info">Provider setup guide</button><button class="btn secondary danger-text" data-action="reset-data">${icon("rotate-ccw")} Reset demo data</button></div></section>${renderAdminPanels()}</div>`;
 }
 
-const officeSpots = [{ x: 13, y: 33 }, { x: 31, y: 33 }, { x: 13, y: 74 }, { x: 31, y: 74 }, { x: 56, y: 31 }, { x: 84, y: 31 }, { x: 56, y: 80 }, { x: 84, y: 82 }];
-// Office character sprites: 4x4 sheets (rows: down, up, left, right · 4 walk frames per row), see /sprites.
+// Office sprites: 4x4 sheets (rows: down, up, left, right · 4 walk frames per row), see /sprites.
 const OFFICE_SPRITES = ["dev", "bun", "phones", "glasses"];
-const OFFICE_SPRITE_BY_NAME = { maya: "bun", alex: "dev", ethan: "phones", sofia: "glasses" };
-const OFFICE_DIRS = { down: 0, up: 1, left: 2, right: 3 };
-const officeSpriteFor = e => OFFICE_SPRITE_BY_NAME[String(e.name || "").toLowerCase()] || OFFICE_SPRITES[Math.abs(Number(e.id) || 0) % OFFICE_SPRITES.length];
-const officeMotion = {}; // employee id -> { x, y, dir, walking } so positions survive re-renders
+const officeSpriteFor = e => OFFICE_SPRITES[Math.abs(Number(e.id) || 0) % OFFICE_SPRITES.length];
+const officePeople = () => S.employees.map(e => ({ id: e.id, name: e.name, role: e.role, department: e.department, status: e.status, sprite: officeSpriteFor(e), tasks: S.tasks.filter(t => t.assigneeId === e.id && t.status !== "completed").map(t => t.title) }));
+function mountOffice() {
+  const canvas = $("#officeCanvas");
+  if (!canvas || !window.NexusOffice) return;
+  NexusOffice.mount(canvas, officePeople(), id => {
+    const emp = S.employees.find(x => x.id == id);
+    if (emp) dialog({ title: `${emp.name} · ${emp.role}`, subtitle: `${emp.department} department`, body: `<div class="setting-row"><span>Status</span>${status(emp.status)}</div><div class="setting-row"><span>AI model</span><b>${esc(emp.model)}</b></div><div class="setting-row"><span>Tasks handled</span><b>${emp.tasks}</b></div><p class="muted" style="font-size:12px;line-height:1.6">${esc(emp.instructions || "No custom instructions.")}</p>` });
+  });
+}
 function renderOffice() {
-  const people = S.employees.map((e, i) => {
-    const spot = officeSpots[i % officeSpots.length], roaming = e.status === "working";
-    const m = officeMotion[e.id] || {};
-    const x = m.x ?? spot.x + (roaming ? ((i % 2) * 2 - 1) * 3 : 0), y = m.y ?? spot.y + (roaming ? ((i % 3) - 1) * 2 : 0);
-    const dir = roaming && m.dir ? m.dir : "down", walking = roaming && m.walking;
-    const action = e.status === "working" ? "Working at computer" : e.status === "paused" ? "Away from desk" : e.status === "idle" ? "Taking a break" : "At workstation";
-    return `<button class="office-person ${roaming ? "is-working" : ""} ${e.status === "paused" ? "is-away" : ""}" style="--x:${x}%;--y:${y}%;--delay:${(i * .7) % 4}s" data-office-employee="${e.id}" data-home-x="${spot.x}" data-home-y="${spot.y}" title="${esc(e.name)} — ${action}"><span class="person-sprite ${walking ? "is-walking" : ""}" data-dir="${dir}" style="--row:${OFFICE_DIRS[dir]};background-image:url(/sprites/office-${officeSpriteFor(e)}.png)" role="img" aria-label="${esc(e.name)}"></span><span class="person-label">${esc(e.name)}</span><span class="person-state">${roaming ? "● Working" : e.status === "paused" ? "Away" : "● Online"}</span></button>`;
-  }).join("");
-  const desk = `<div class="desk desk-one"><span class="monitor"></span><span class="keyboard"></span><span class="chair"></span></div>`;
-  const desk2 = desk.replace("desk-one", "desk-two");
-  return `${heading("Virtual office", "A live-style view of your AI workforce inside their digital workspace.", `<button class="btn secondary" data-action="office-tour">${icon("map")} Office tour</button>`)}
-<div class="office-toolbar"><div class="office-live"><span class="live-dot"></span><b>Office is open</b><small>${S.employees.length} employees</small></div><div class="office-legend"><span><i class="legend-dot working-dot"></i> Working</span><span><i class="legend-dot online-dot"></i> Available</span><span><i class="legend-dot away-dot"></i> Away</span></div></div>
-<section class="virtual-office"><div class="office-ceiling-label">NEXUS HQ <span>FLOOR 01 · DIGITAL WORKSPACE</span></div><div class="office-floor">
-<div class="office-zone dev-zone"><div class="zone-title">${icon("code", 14)} DEVELOPMENT <small>BUILD LAB</small></div>${desk}${desk2}</div>
-<div class="office-zone design-zone"><div class="zone-title">${icon("palette", 14)} DESIGN STUDIO <small>CREATIVE</small></div>${desk}${desk2}</div>
-<div class="office-zone research-zone"><div class="zone-title">${icon("search", 14)} RESEARCH <small>INSIGHTS</small></div>${desk}</div>
-<div class="office-zone qa-zone"><div class="zone-title">${icon("shield-check", 14)} QA LAB <small>TESTING</small></div>${desk}</div>
-<div class="office-zone lounge-zone"><div class="zone-title">${icon("coffee", 14)} LOUNGE <small>BREAK AREA</small></div><div class="sofa"></div><div class="coffee-table"></div><div class="plant plant-one">✦</div></div>
-<div class="office-zone meeting-zone"><div class="zone-title">${icon("presentation", 14)} MEETING ROOM <small>TEAM SYNC</small></div><div class="meeting-table"></div><div class="meeting-screen"></div></div>
-${people}<div class="office-door">ENTRANCE</div></div><div class="office-footer"><span>${icon("monitor", 13)} Employees use virtual workstations</span><span>${icon("move", 13)} Select an employee to inspect them</span></div></section>
+  return `${heading("Virtual office", "Your AI workforce at work: they sit at their computers, walk, run and talk to each other.")}
+<div class="office-toolbar"><div class="office-live"><span class="live-dot"></span><b>Office is open</b><small>${S.employees.length} employee${S.employees.length === 1 ? "" : "s"}</small></div><div class="office-legend"><span><i class="legend-dot online-dot"></i> Online</span><span><i class="legend-dot working-dot"></i> Working</span><span><i class="legend-dot away-dot"></i> Away</span><span><i class="legend-dot offline-dot"></i> Offline</span></div></div>
+<section class="virtual-office"><div class="office-canvas-wrap"><canvas id="officeCanvas" role="img" aria-label="Animated floor plan of the office showing each AI employee at their desk or moving around"></canvas></div><div class="office-footer"><span>${icon("monitor", 13)} Working employees sit at their computers</span><span>${icon("message-circle", 13)} They chat about real tasks</span><span>${icon("move", 13)} Select an employee to inspect them</span></div></section>
 <div class="office-bottom-grid"><section class="panel"><div class="panel-head"><div><h3>Who's in the office</h3><p>Select an employee in the office to view their role.</p></div><span class="status online">Open</span></div>${employeeTable(S.employees)}</section><section class="panel"><div class="panel-head"><h3>Office activity</h3></div>${activityItems(5)}</section></div>`;
 }
 
 
 function renderStudio() {
-  const employeeOptions = S.employees.filter(e => e.name !== 'Maya' && e.status !== 'paused').map(e => `<label class="setting-row"><span>${esc(e.name)}<small>${esc(e.role)}</small></span><input type="checkbox" name="employeeIds" value="${e.id}" ${['Alex','Sofia','Noah'].includes(e.name) ? 'checked' : ''}></label>`).join('');
+  const employeeOptions = S.employees.filter(e => e.status !== 'paused').map((e, i) => `<label class="setting-row"><span>${esc(e.name)}<small>${esc(e.role)}</small></span><input type="checkbox" name="employeeIds" value="${e.id}" ${i < 3 ? 'checked' : ''}></label>`).join('');
   const artifacts = (S.artifacts || []).map(a => `<div class="admin-user"><span><b>${esc(a.name)}</b><small>${Math.max(1, Math.round((a.size || 0)/1024))} KB · ${new Date(a.createdAt).toLocaleString()}</small></span><button class="btn secondary" data-download-artifact="${esc(a.id)}">Download</button></div>`).join('') || '<p class="muted">Generated files will appear here.</p>';
   const runs = (S.agentRuns || []).slice(0,8).map(r => `<div class="admin-user"><span><b>${esc(r.title)}</b><small>${esc(r.status)} · ${(r.steps || []).filter(s=>s.status==='completed').length}/${(r.steps || []).length} agents completed</small></span>${r.artifactId ? `<button class="btn secondary" data-download-artifact="${esc(r.artifactId)}">Report</button>` : ''}</div>`).join('') || '<p class="muted">No agent runs yet.</p>';
   return `${heading('AI Studio', 'Build software, execute code in a remote sandbox, research the web and coordinate your AI workforce.')}<div class="settings-grid">
@@ -379,6 +331,7 @@ function render(page = currentPage) {
   currentPage = renderers[page] ? page : "dashboard";
   $("#crumb").textContent = pageNames[currentPage];
   $("#pageContent").innerHTML = renderers[currentPage]();
+  if (currentPage === "office") mountOffice(); else if (window.NexusOffice) NexusOffice.stop();
   $$(".nav-link").forEach(b => b.classList.toggle("active", b.dataset.page === currentPage));
   $("#employeeNavCount").textContent = S.employees.length;
   $("#approvalNavCount").textContent = S.approvals.length;
@@ -422,7 +375,7 @@ function newTaskDialog() {
   dialog({ title: "Create task", subtitle: "Assign work to an AI employee.", submit: "Create task", fields: [
     { name: "title", label: "Task title", required: true, placeholder: "e.g. Draft the launch announcement" },
     { name: "project", label: "Project", type: "select", options: ["General", ...S.projects.map(p => p.name)], value: "General" },
-    { name: "assignee", label: "Assignee", type: "select", options: assigneeNames().length ? assigneeNames() : ["Maya"], value: assigneeNames()[0] },
+    { name: "assignee", label: "Assignee", type: "select", options: assigneeNames().length ? assigneeNames() : ["Unassigned"], value: assigneeNames()[0] },
     { name: "priority", label: "Priority", type: "select", options: ["Low", "Medium", "High"], value: "Medium" }
   ], onSubmit: async v => { await createRecord("tasks", { title: v.title.trim(), project: v.project, assignee: v.assignee, priority: v.priority, status: "pending" }, "plus", r => `New task: ${r.title}`); render("tasks"); toast("Task created"); } });
 }
@@ -714,22 +667,6 @@ async function boot() {
     } catch (_) { if (authToken && !S.reconnecting) { S.reconnecting = true; updateStatusPill(); } /* retry next tick */ }
   }, 20000);
 }
-
-// Working employees wander around their station; sprite faces the direction of travel and plays the walk cycle.
-setInterval(() => {
-  if (currentPage !== "office" || document.hidden) return;
-  $$(".office-person.is-working").forEach(el => {
-    const id = el.dataset.officeEmployee, sprite = el.querySelector(".person-sprite");
-    if (!sprite || Math.random() < .35) return;
-    const hx = +el.dataset.homeX, hy = +el.dataset.homeY, cur = officeMotion[id] || { x: parseFloat(el.style.getPropertyValue("--x")), y: parseFloat(el.style.getPropertyValue("--y")) };
-    const nx = Math.round((hx + (Math.random() * 2 - 1) * 4) * 10) / 10, ny = Math.round((hy + (Math.random() * 2 - 1) * 4) * 10) / 10;
-    const dx = nx - cur.x, dy = (ny - cur.y) * 1.6, dir = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? "left" : "right") : (dy < 0 ? "up" : "down");
-    officeMotion[id] = { x: nx, y: ny, dir, walking: true };
-    el.style.setProperty("--x", nx + "%"); el.style.setProperty("--y", ny + "%");
-    sprite.dataset.dir = dir; sprite.style.setProperty("--row", OFFICE_DIRS[dir]); sprite.classList.add("is-walking");
-    setTimeout(() => { if (officeMotion[id]) officeMotion[id].walking = false; sprite.classList.remove("is-walking"); }, 2800);
-  });
-}, 3600);
 
 boot();
 
