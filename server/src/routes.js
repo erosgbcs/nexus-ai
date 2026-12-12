@@ -2,15 +2,18 @@ const express = require('express');
 const crypto = require('node:crypto');
 const { readStore, updateStore, writeStore, pingStore, getSeed, findUser, addArtifact, listArtifacts, getArtifact } = require('./store');
 const { rateLimit } = require('./ratelimit');
-const { respond, executeTask, PROVIDERS } = require('./ai');
+const { respond, executeTask, PROVIDERS, sanitizeModel, providerBase, providerCatalog, hasProviderKey, resolveSelection } = require('./ai');
 const { ADMIN_EMAIL, burnPasswordCheck, makePasswordHash, verifyPassword, signToken, verifyToken, encryptSecret, decryptSecret } = require('./security');
 const { completion, buildProject, makeZip, searchWeb, runSandbox } = require('./tools');
+const { classifyTask, advanceBuild, newBuild, progressOf, deliverySummary, slugify } = require('./builder');
 
 const router = express.Router();
 
 const EMPLOYEE_STATUS = ['online', 'working', 'idle', 'paused'];
 const TASK_STATUS = ['pending', 'in-progress', 'completed'];
 const PRIORITY = ['Low', 'Medium', 'High'];
+// 'auto' decides from the task wording; 'code' always delivers a source-code ZIP; 'text' always delivers a written result.
+const DELIVERABLE = ['auto', 'code', 'text'];
 const text = (v, max = 400) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const bad = message => Object.assign(new Error(message), { status: 400 });
 const wrap = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -50,10 +53,21 @@ const adminWrite = (req, res, next) => req.user?.role === 'admin' ? next() : res
 // A function that is killed mid-run (timeout, crash) can never write its own failure, so anything
 // still "running" after this long is marked failed and can be started again.
 const STALE_RUN_MS = 3 * 60_000;
+const STALE_BUILD_MS = 15 * 60_000;
 function failStaleRuns(db) {
   const cutoff = Date.now() - STALE_RUN_MS;
   let changed = false;
-  for (const task of db.tasks) if (task.executionStatus === 'running' && (Date.parse(task.startedAt) || 0) < cutoff) { task.executionStatus = 'failed'; task.executionError = 'The run was interrupted. Try again.'; if (task.status === 'in-progress') task.status = 'pending'; changed = true; }
+  const buildCutoff = Date.now() - STALE_BUILD_MS;
+  for (const task of db.tasks) {
+    const stalledRun = task.executionStatus === 'running' && (Date.parse(task.startedAt) || 0) < cutoff;
+    // A build between steps is only waiting for the browser's next request. If the tab was closed, mark it resumable.
+    const stalledBuild = task.executionStatus === 'building' && (Date.parse(task.startedAt) || 0) < buildCutoff;
+    if (!stalledRun && !stalledBuild) continue;
+    task.executionStatus = 'failed'; task.executionError = stalledBuild ? 'The build was paused. Press Resume to continue where it stopped.' : 'The run was interrupted. Try again.'; if (task.status === 'in-progress') task.status = 'pending'; changed = true;
+    const busy = db.tasks.some(other => other !== task && other.assigneeId === task.assigneeId && ['running', 'building'].includes(other.executionStatus));
+    const employee = db.employees.find(e => e.id === task.assigneeId);
+    if (employee && employee.status === 'working' && !busy) employee.status = 'online';
+  }
   for (const run of db.agentRuns) if (run.status === 'running' && (Date.parse(run.updatedAt) || 0) < cutoff) { run.status = 'failed'; run.error = 'The run was interrupted before it finished.'; changed = true; }
   return changed;
 }
@@ -155,7 +169,7 @@ async function fetchModels(db, name, force = false) {
   const hit = modelCache.get(cacheId);
   if (!force && hit && hit.at > Date.now() - 5 * 60_000) return hit.value;
   const provider = PROVIDERS[name];
-  const base = (process.env[`${name.toUpperCase()}_BASE_URL`] || provider.base).replace(/\/$/, '');
+  const base = providerBase(name);
   let url = `${base}/models`, headers = { Authorization: `Bearer ${key}` };
   if (name === 'gemini') { url = 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=200'; headers = { 'x-goog-api-key': key }; }
   let value;
@@ -165,8 +179,11 @@ async function fetchModels(db, name, force = false) {
     const payload = await response.json();
     const ids = name === 'gemini'
       ? (payload.models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent')).map(m => String(m.name).replace(/^models\//, ''))
-      : (payload.data || []).map(m => m.id);
-    const models = [...new Set(ids.filter(id => id && !NON_CHAT_MODEL.test(id)))].sort();
+      : (payload.data || []).filter(m => !m.architecture?.output_modalities || m.architecture.output_modalities.includes('text')).map(m => m.id);
+    // Sorted A-Z, with the provider's recommended general and coding models listed first.
+    const unique = [...new Set(ids.filter(id => id && !NON_CHAT_MODEL.test(id)))].sort();
+    const featured = [provider.codeModel, provider.model].filter(id => id && unique.includes(id));
+    const models = [...new Set([...featured, ...unique])];
     value = { configured: true, models, error: models.length ? '' : 'The provider returned no chat models.' };
   } catch (error) {
     value = { configured: true, models: [], error: error.name === 'TimeoutError' ? 'The provider did not answer in time.' : error.message };
@@ -209,11 +226,13 @@ const schemas = {
   tasks: {
     create(b) {
       if (!text(b.title)) throw bad('title is required.');
-      return { title: text(b.title, 200), project: text(b.project, 80) || 'General', assignee: text(b.assignee, 60) || 'Unassigned', status: TASK_STATUS.includes(b.status) ? b.status : 'pending', priority: PRIORITY.includes(b.priority) ? b.priority : 'Medium' };
+      return { title: text(b.title, 200), details: text(b.details, 2000), deliverable: DELIVERABLE.includes(b.deliverable) ? b.deliverable : 'auto', project: text(b.project, 80) || 'General', assignee: text(b.assignee, 60) || 'Unassigned', status: TASK_STATUS.includes(b.status) ? b.status : 'pending', priority: PRIORITY.includes(b.priority) ? b.priority : 'Medium' };
     },
     patch(b) {
       const out = {};
       for (const k of ['title', 'project', 'assignee']) if (k in b) out[k] = text(b[k], 200);
+      if ('details' in b) out.details = text(b.details, 2000);
+      if ('deliverable' in b) { if (!DELIVERABLE.includes(b.deliverable)) throw bad('Invalid deliverable.'); out.deliverable = b.deliverable; }
       if ('status' in b) { if (!TASK_STATUS.includes(b.status)) throw bad('Invalid status.'); out.status = b.status; }
       if ('priority' in b) { if (!PRIORITY.includes(b.priority)) throw bad('Invalid priority.'); out.priority = b.priority; }
       return out;
@@ -241,7 +260,7 @@ const schemas = {
 };
 
 const modelProvider = v => (typeof v === 'string' && Object.hasOwn(PROVIDERS, v) ? v : '');
-const modelId = v => (typeof v === 'string' && /^[a-zA-Z0-9._:/ -]{1,120}$/.test(v.trim()) ? v.trim() : '');
+const modelId = v => sanitizeModel(v, '');
 const nextId = list => list.reduce((max, item) => Math.max(max, Number(item.id) || 0), 0) + 1;
 function logActivity(db, icon, title, detail = '') {
   db.activity.unshift({ id: Date.now() + Math.floor(Math.random() * 1000), icon, title, detail, createdAt: new Date().toISOString() });
@@ -258,7 +277,7 @@ router.get('/bootstrap', wrap(async (_req, res) => {
   let db = await readStore();
   if (failStaleRuns(db)) { await updateStore(failStaleRuns); db = await readStore(); }
   const artifacts = (await listArtifacts()).filter(a => _req.user.role === 'admin' || a.createdBy === _req.user.email);
-  res.json({ user: _req.user, employees: db.employees, tasks: db.tasks, approvals: db.approvals, projects: db.projects, activity: db.activity, workflow: db.workflow, settings: db.settings, chat: db.chat.slice(-50), agentRuns: (db.agentRuns || []).slice(0, 20).map(r => ({ id:r.id, title:r.title, status:r.status, createdAt:r.createdAt, updatedAt:r.updatedAt, steps:r.steps, approvalId:r.approvalId, artifactId:r.artifactId, error:r.error })), artifacts: artifacts.map(a => ({ id:a.id, name:a.name, size:a.size, createdAt:a.createdAt })), aiProvider: Object.keys(PROVIDERS).find(p => process.env[PROVIDERS[p].key]) || 'built-in', aiProviders: Object.fromEntries(Object.entries(PROVIDERS).map(([key, value]) => [key, { configured: Boolean(db.aiKeys?.[key] || process.env[value.key]), models: value.models }])) });
+  res.json({ user: _req.user, employees: db.employees, tasks: db.tasks, approvals: db.approvals, projects: db.projects, activity: db.activity, workflow: db.workflow, settings: db.settings, chat: db.chat.slice(-50), agentRuns: (db.agentRuns || []).slice(0, 20).map(r => ({ id:r.id, title:r.title, status:r.status, createdAt:r.createdAt, updatedAt:r.updatedAt, steps:r.steps, approvalId:r.approvalId, artifactId:r.artifactId, error:r.error })), artifacts: artifacts.map(a => ({ id:a.id, name:a.name, size:a.size, createdAt:a.createdAt })), aiProvider: Object.keys(PROVIDERS).find(p => hasProviderKey(db, p)) || 'built-in', aiProviders: providerCatalog(db) });
 }));
 
 for (const [collection, schema] of Object.entries(schemas)) {
@@ -321,6 +340,7 @@ for (const [collection, schema] of Object.entries(schemas)) {
       const index = db[collection].findIndex(item => item.id === id);
       if (index < 0) return false;
       db[collection].splice(index, 1);
+      if (collection === 'tasks') delete db.builds[id];
       if (collection === 'employees') db.tasks.forEach(task => { if (task.assigneeId === id) { task.assigneeId = null; task.assignee = 'Unassigned'; } });
       if (collection === 'projects') db.tasks.forEach(task => { if (task.projectId === id) { task.projectId = null; task.project = 'General'; } });
       return true;
@@ -331,6 +351,9 @@ for (const [collection, schema] of Object.entries(schemas)) {
 }
 
 // Execute assigned work with the configured model and persist the deliverable on the task.
+// Written work is saved as text on the task. Build work (a portfolio, a website, an app) is delivered as a
+// downloadable source-code ZIP; it is produced file by file over one or more requests (see builder.js), and the
+// browser keeps calling this endpoint while the task reports executionStatus "building".
 router.post('/tasks/:id/run', aiAccess, aiLimiter, wrap(async (req, res) => {
   const id = Number(req.params.id);
   const started = await updateStore(db => {
@@ -341,12 +364,16 @@ router.post('/tasks/:id/run', aiAccess, aiLimiter, wrap(async (req, res) => {
     const employee = db.employees.find(e => e.id === task.assigneeId);
     if (!employee) return { error: 'Assign this task to an existing AI employee before running it.', status: 400 };
     if (employee.status === 'paused') return { error: 'This employee is paused. Activate them before running the task.', status: 409 };
+    const plan = classifyTask(task, employee);
+    const previous = task.executionStatus;
+    const build = plan.kind === 'build' ? (db.builds[id] || null) : null;
     task.executionStatus = 'running'; task.executionError = ''; task.startedAt = new Date().toISOString(); task.status = 'in-progress';
     if (employee.status === 'online' || employee.status === 'idle') employee.status = 'working';
-    logActivity(db, 'play', `${employee.name} started work`, task.title);
-    return { task: { ...task }, employee: { ...employee } };
+    if (!build || previous !== 'building') logActivity(db, 'play', `${employee.name} started work`, task.title);
+    return { task: { ...task }, employee: { ...employee }, plan, previous, build };
   });
   if (started.error) return res.status(started.status).json({ error: started.error });
+  if (started.plan.kind === 'build') return runBuildStep(req, res, started);
   try {
     const result = await executeTask(started.task, started.employee, await readStore(), employeeSelection(started.employee, req.body));
     const saved = await updateStore(db => {
@@ -370,6 +397,60 @@ router.post('/tasks/:id/run', aiAccess, aiLimiter, wrap(async (req, res) => {
     res.status(status).json({ error: error.message || 'Task execution failed.' });
   }
 }));
+
+async function runBuildStep(req, res, started) {
+  const id = started.task.id;
+  const releaseEmployee = db => { const emp = db.employees.find(e => e.id === started.employee.id); if (emp && emp.status === 'working') emp.status = 'online'; };
+  let build = started.build;
+  try {
+    const db = await readStore();
+    // Coding work is routed away from "light" providers such as Groq unless this employee is pinned to a model on purpose.
+    const selection = resolveSelection('code', employeeSelection(started.employee, req.body), db, { pinned: Boolean(started.employee.provider && started.employee.model) });
+    // A build that is simply continuing keeps its model so every file comes from the same one; after a failure the
+    // current Settings are used, so switching to a stronger model and pressing Resume really takes effect.
+    if (!build) build = newBuild(started.plan, selection);
+    else if (started.previous !== 'building') Object.assign(build, { provider: selection.provider, model: selection.model, warning: selection.warning });
+    await advanceBuild({ db, selection: { provider: build.provider, model: build.model }, task: started.task, employee: started.employee, build });
+  } catch (error) {
+    await updateStore(db => {
+      if (build?.files?.length) db.builds[id] = build;
+      const task = db.tasks.find(t => t.id === id);
+      if (task) { task.executionStatus = 'failed'; task.executionError = text(error.message, 500) || 'Build failed.'; task.status = 'pending'; task.buildProgress = build ? progressOf(build) : null; task.buildNote = build?.warning || ''; }
+      releaseEmployee(db);
+      logActivity(db, 'alert-circle', `${started.employee.name} could not finish a build`, started.task.title);
+    });
+    return res.status(error.status || 502).json({ error: error.message || 'Build failed.' });
+  }
+  if (!build.complete) {
+    const progress = await updateStore(db => {
+      const task = db.tasks.find(t => t.id === id);
+      if (!task) return null;
+      db.builds[id] = build;
+      task.executionStatus = 'building'; task.status = 'in-progress'; task.startedAt = new Date().toISOString(); task.buildProgress = progressOf(build); task.buildNote = build.warning || '';
+      return task;
+    });
+    return progress ? res.json(progress) : res.status(404).json({ error: 'Task not found.' });
+  }
+  const slug = slugify(started.task.title);
+  const zip = makeZip(build.files.map(f => ({ path: `${slug}/${f.path}`, content: f.content })));
+  const artifact = { id: crypto.randomUUID(), name: `${slug}.zip`, mimeType: 'application/zip', size: zip.length, contentBase64: zip.toString('base64'), createdAt: new Date().toISOString(), description: `Source code for: ${started.task.title}`, createdBy: req.user.email };
+  await addArtifact(artifact);
+  const saved = await updateStore(db => {
+    delete db.builds[id];
+    const task = db.tasks.find(t => t.id === id);
+    if (!task) return null;
+    task.result = deliverySummary({ task, build, zipName: artifact.name, zipSize: zip.length });
+    task.artifactId = artifact.id; task.artifactName = artifact.name; task.buildProgress = progressOf(build); task.buildNote = build.warning || '';
+    task.executionStatus = 'completed'; task.executionError = ''; task.completedAt = new Date().toISOString(); task.status = 'completed';
+    const employee = db.employees.find(e => e.id === task.assigneeId);
+    if (employee) employee.tasks = (employee.tasks || 0) + 1;
+    releaseEmployee(db);
+    logActivity(db, 'code', `${started.employee.name} delivered source code`, `${artifact.name} · ${build.files.length} files`);
+    auditEntry(db, req, 'task.build', artifact.name);
+    return task;
+  });
+  res.json(saved || { error: 'Task not found.' });
+}
 
 // Approving or rejecting records a decision, logs it and removes the request.
 router.post('/approvals/:id/decision', adminWrite, wrap(async (req, res) => {
@@ -465,12 +546,13 @@ router.post('/developer/build', aiAccess, aiLimiter, wrap(async (req, res) => {
   const prompt = text(req.body?.prompt, 5000);
   if (!prompt) throw bad('Describe the project you want built.');
   const db = await readStore();
-  const project = await buildProject(db, { provider: req.body?.provider, model: req.body?.model }, prompt);
+  const selection = resolveSelection('code', { provider: req.body?.provider, model: req.body?.model }, db);
+  const project = await buildProject(db, selection, prompt);
   const zip = makeZip(project.files);
   const artifact = { id: crypto.randomUUID(), name: `${project.projectName}.zip`, mimeType: 'application/zip', size: zip.length, contentBase64: zip.toString('base64'), createdAt: new Date().toISOString(), description: project.notes, createdBy: req.user.email };
   await addArtifact(artifact);
   await updateStore(store => { logActivity(store, 'code', 'AI developer generated a project', artifact.name); auditEntry(store, req, 'developer.build', artifact.name); });
-  res.status(201).json({ artifact: { id: artifact.id, name: artifact.name, size: artifact.size, createdAt: artifact.createdAt }, files: project.files.map(f => f.path), notes: project.notes, provider: project.provider, model: project.model });
+  res.status(201).json({ artifact: { id: artifact.id, name: artifact.name, size: artifact.size, createdAt: artifact.createdAt }, files: project.files.map(f => f.path), notes: project.notes, provider: project.provider, model: project.model, warning: selection.warning });
 }));
 
 // All code execution is delegated to the remote Piston sandbox; source is never eval'd in this server.
@@ -549,7 +631,7 @@ router.post('/reset', adminOnly, wrap(async (req, res) => {
   if (process.env.NODE_ENV === 'production' && process.env.ALLOW_RESET !== 'true') return res.status(403).json({ error: 'Resetting is disabled in production. Set ALLOW_RESET=true to enable it.' });
   const before = await readStore();
   const seed = getSeed();
-  seed.users = before.users || []; seed.aiKeys = before.aiKeys || {}; seed.artifacts = before.artifacts || []; seed.agentRuns = before.agentRuns || []; seed.audit = before.audit || [];
+  seed.users = before.users || []; seed.aiKeys = before.aiKeys || {}; seed.artifacts = before.artifacts || []; seed.agentRuns = before.agentRuns || []; seed.audit = before.audit || []; seed.builds = {};
   auditEntry(seed, req, 'admin.reset', 'Starter workspace restored');
   await writeStore(seed);
   res.json({ ok: true });

@@ -1,32 +1,27 @@
 const crypto = require('node:crypto');
-const { PROVIDERS } = require('./ai');
-const { decryptSecret } = require('./security');
+const { PROVIDERS, providerKeyFor, sanitizeModel, chatRequest } = require('./ai');
 
 async function providerKey(db, providerName) {
-  const provider = PROVIDERS[providerName];
-  if (!provider) throw new Error('Unsupported AI provider.');
+  if (!PROVIDERS[providerName]) throw new Error('Unsupported AI provider.');
   let key = '';
-  try { key = db.aiKeys?.[providerName] ? decryptSecret(db.aiKeys[providerName]) : ''; } catch (_) {}
-  key = key || process.env[provider.key] || '';
+  try { key = providerKeyFor(db, providerName); } catch (_) {}
   if (!key) { const e = new Error(`Configure the ${providerName} API key in Settings first.`); e.status = 503; throw e; }
   return key;
 }
 // Vercel kills the function at maxDuration (60s in vercel.json); keep every model call safely below that.
 const MAX_MODEL_TIMEOUT_MS = 45000;
-async function completion(db, selection, messages, maxTokens = 5000, requestedTimeoutMs = 40000) {
+async function completion(db, selection, messages, maxTokens = 5000, requestedTimeoutMs = 40000, temperature = 0.25) {
   const timeoutMs = Math.min(requestedTimeoutMs, MAX_MODEL_TIMEOUT_MS);
   const providerName = PROVIDERS[selection?.provider] ? selection.provider : 'openai';
-  const provider = PROVIDERS[providerName];
   const key = await providerKey(db, providerName);
-  const base = (process.env[`${providerName.toUpperCase()}_BASE_URL`] || provider.base).replace(/\/$/, '');
-  const requestedModel = String(selection?.model || provider.model).slice(0, 120);
-  const model = /^[a-zA-Z0-9._:/-]{1,120}$/.test(requestedModel) ? requestedModel : provider.model;
-  const response = await fetch(`${base}/chat/completions`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` }, body: JSON.stringify({ model, messages, temperature: 0.25, max_tokens: maxTokens }), signal: AbortSignal.timeout(timeoutMs) });
-  if (!response.ok) throw new Error(`AI provider returned ${response.status}: ${(await response.text()).slice(0, 300)}`);
-  const data = await response.json();
-  const content = data.choices?.[0]?.message?.content;
-  if (typeof content !== 'string' || !content.trim()) throw new Error('AI returned an empty response.');
-  return { content: content.trim(), provider: providerName, model };
+  const model = sanitizeModel(selection?.model, PROVIDERS[providerName].model);
+  try {
+    const { content, finishReason } = await chatRequest({ provider: providerName, key, model, messages, temperature, maxTokens, timeoutMs });
+    return { content, finishReason, provider: providerName, model };
+  } catch (error) {
+    if (error.name === 'TimeoutError') throw new Error(`${PROVIDERS[providerName].label} did not answer within ${Math.round(timeoutMs / 1000)} seconds. Try a faster model.`);
+    throw error;
+  }
 }
 function parseJson(text) {
   const cleaned = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();

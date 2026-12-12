@@ -27,6 +27,8 @@ function normalize(data) {
   if (!Array.isArray(db.artifacts)) db.artifacts = [];
   if (!Array.isArray(db.agentRuns)) db.agentRuns = [];
   if (!Array.isArray(db.audit)) db.audit = [];
+  // In-progress source-code builds, keyed by task id. Kept out of the task records so file contents are never sent to the browser.
+  if (!db.builds || typeof db.builds !== 'object' || Array.isArray(db.builds)) db.builds = {};
   // Backfill stable foreign-key-like references for records created by older versions.
   for (const task of db.tasks) {
     const employee = db.employees.find(e => e.id === task.assigneeId || e.name === task.assignee);
