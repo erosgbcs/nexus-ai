@@ -74,7 +74,7 @@ For local development without `DATABASE_URL`, the API uses `server/data/db.json`
 
 ## Branding
 
-`logo.svg` (full logo), `logo-mark.svg` / `favicon.svg` (mark), `og-image.svg` (social preview) and `manifest.webmanifest` are included; colors live in the `:root` variables at the top of `styles.css`.
+`logo.svg` (full logo), `logo-mark.png` / `logo-mark.svg` / `favicon.svg` (mark), PNG PWA icons (192, 512, maskable and Apple touch), `og-image.svg` (social preview), `manifest.webmanifest` and `sw.js` are included. The service worker caches the app shell for basic offline loading; API data still requires a connection. colors live in the `:root` variables at the top of `styles.css`.
 
 ## Production notes
 

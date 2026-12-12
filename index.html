@@ -11,19 +11,19 @@
   <meta property="og:description" content="Orchestrate your AI workforce: employees, projects, workflows and approvals.">
   <meta property="og:image" content="/og-image.svg">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-  <link rel="apple-touch-icon" href="/favicon.svg">
-  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+  <link rel="manifest" href="/manifest.webmanifest">\n  <meta name="mobile-web-app-capable" content="yes">\n  <meta name="apple-mobile-web-app-capable" content="yes">\n  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <div class="splash" id="splash"><div class="splash-mark"><svg viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><g stroke="#fff" stroke-width="2.4" stroke-linecap="round" opacity=".85"><path d="M24 24 12 12M24 24l12-12M24 24 12 36M24 24l12 12"/></g><circle cx="24" cy="24" r="6.5" fill="#fff"/><g fill="#fff"><circle cx="12" cy="12" r="3.6"/><circle cx="36" cy="12" r="3.6"/><circle cx="12" cy="36" r="3.6"/><circle cx="36" cy="36" r="3.6"/></g></svg></div><b>NEXUS <span>AI</span></b><small>WORKFORCE OS</small></div>
+  <div class="splash" id="splash"><div class="splash-mark"><img src="/logo-mark.png" alt="" width="40" height="40"></div><b>NEXUS <span>AI</span></b><small>WORKFORCE OS</small></div>
   <div class="app-shell">
     <aside class="sidebar" id="sidebar">
-      <div class="brand"><div class="brand-mark"><svg viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><g stroke="#fff" stroke-width="2.4" stroke-linecap="round" opacity=".85"><path d="M24 24 12 12M24 24l12-12M24 24 12 36M24 24l12 12"/></g><circle cx="24" cy="24" r="6.5" fill="#fff"/><g fill="#fff"><circle cx="12" cy="12" r="3.6"/><circle cx="36" cy="12" r="3.6"/><circle cx="12" cy="36" r="3.6"/><circle cx="36" cy="36" r="3.6"/></g></svg></div><div><b>NEXUS <span>AI</span></b><small>WORKFORCE OS</small></div></div>
+      <div class="brand"><div class="brand-mark"><img src="/logo-mark.png" alt="" width="40" height="40"></div><div><b>NEXUS <span>AI</span></b><small>WORKFORCE OS</small></div></div>
       <div class="workspace-switch"><div class="workspace-icon">N</div><div><b>Nexus Workspace</b><small>Workforce OS</small></div><i data-lucide="chevrons-up-down"></i></div>
       <nav class="nav">
         <p class="nav-label">WORKSPACE</p>
@@ -73,6 +73,6 @@
   </div>
   <div class="toast" id="toast"><i data-lucide="check-circle-2"></i><span>Saved successfully</span></div>
   <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
-  <script src="app.js"></script>
+  <script src="app.js"></script>\n  <script>if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));</script>
 </body>
 </html>
