@@ -1,5 +1,12 @@
 **Production checklist** (status as of December 12, 2026)
 
+ADDED IN v1.4
+- OpenRouter provider (key in Settings or OPENROUTER_API_KEY, live model list, attribution headers).
+- Provider recommendations in Settings; Groq recommended for quick tasks, build tasks routed to a stronger configured provider.
+- Build tasks deliver a source-code ZIP (resumable, file by file). Task runs now send the model chosen in Settings (before, the workspace choice was ignored and OpenAI was always used).
+- Tests: test/builder.test.js. Not yet run against a real provider or live Vercel/Neon: try one portfolio task with your own key and check the output quality.
+
+
 DONE
 1. Authentication: login, auth check on every /api route (except /health), roles, session revocation on sign-out.
 2. /api/reset is administrator-only, audited and disabled in production unless ALLOW_RESET=true.

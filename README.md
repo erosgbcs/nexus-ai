@@ -98,7 +98,8 @@ server/
   src/app.js         # Shared Express application
   src/index.js       # Local development server
   src/routes.js      # REST API routes
-  src/ai.js          # Maya: OpenAI-compatible replies + built-in planner
+  src/ai.js          # Providers (OpenAI, Groq, Gemini, OpenRouter), routing, Maya replies + built-in planner
+  src/builder.js     # Source-code deliverables: task classification, file-by-file generation
   src/store.js       # Neon PostgreSQL / local JSON persistence (optimistic concurrency)
   src/ratelimit.js   # In-memory rate limiter
 test/                # node --test suites (npm test)
@@ -126,7 +127,7 @@ Before starting the server, copy `.env.example` to `.env` and set these required
 - `ENCRYPTION_KEY`: a different unique random secret, at least 24 characters. Keep this value unchanged after saving provider keys or the stored keys cannot be decrypted.
 - `DATABASE_URL`: required for persistent PostgreSQL storage on Vercel; local development can use the JSON store.
 
-Start with `npm install` and `npm start`. Sign in using the administrator email and the `ADMIN_PASSWORD` you configured. Open **Settings** to add OpenAI, Groq, or Gemini API keys. Keys are encrypted server-side and stored in the configured database; they are never sent back to the browser. Use **Refresh latest models** to retrieve the provider's current model list. The administrator can create accounts from the same Settings page. Give each new user their email and temporary password through a secure channel.
+Start with `npm install` and `npm start`. Sign in using the administrator email and the `ADMIN_PASSWORD` you configured. Open **Settings** to add OpenAI, Groq, Google Gemini, or OpenRouter API keys. Keys are encrypted server-side and stored in the configured database; they are never sent back to the browser. Use **Refresh latest models** to retrieve the provider's current model list. The administrator can create accounts from the same Settings page. Give each new user their email and temporary password through a secure channel.
 
 Changing `ADMIN_PASSWORD` after the administrator account has already been created does not reset that account's password. Use a password reset workflow or update the account record securely if you need to rotate it. Never commit `.env` or expose API keys in frontend code.
 
@@ -139,4 +140,29 @@ Changing `ADMIN_PASSWORD` after the administrator account has already been creat
 - **Multi-agent runs:** delegates sequentially to up to three active employees, passes each handoff to the next employee, stores step results, and creates a Markdown report. If `requireApproval` is enabled, the final report waits in Approvals.
 - **Deliverables:** project ZIPs and agent reports are stored in the configured database. Keep the Neon database configured on Vercel; artifacts are not durable in serverless local filesystems.
 
-AI Studio requires a configured OpenAI, Groq, or Gemini key in the administrator Settings. Vercel function duration is set to 60 seconds; agent runs are deliberately limited to three employees to fit within that request window.
+AI Studio requires a configured OpenAI, Groq, Gemini, or OpenRouter key in the administrator Settings. Vercel function duration is set to 60 seconds; agent runs are deliberately limited to three employees to fit within that request window.
+
+
+## Source-code deliverables (portfolios, websites, apps)
+
+When a task asks an employee to **build** something, the deliverable is a downloadable **source-code ZIP**, not a block of text. Press **Run** on the task; when it finishes the card shows a **Source code (.zip)** button.
+
+- **What counts as a build task?** Wording such as "Create a responsive professional portfolio", "Build a landing page", "Make a personal website" is detected automatically. Apps, APIs and scripts count when the assignee is in Development or Design. Writing, reviewing and research tasks ("Write copy for the website", "Review the landing page") stay written results. When creating a task you can override this in **Deliverable**: Automatic, Source code ZIP, or Written result.
+- **Brief (optional)** on the task is passed to the employee: name, profession, projects, colours, links. Without it the site uses clearly marked placeholder text (search for `EDIT`).
+- **What you get for a portfolio:** `index.html`, `styles.css`, `script.js` and `README.md` inside a named folder. Mobile-first and responsive, light and dark theme, accessible navigation, no external requests and no build step: unzip and open `index.html`, then upload the folder to GitHub Pages, Netlify or Vercel.
+- **Other build tasks:** the model first plans the file list (up to 8 files), then writes each file.
+- **Fits Vercel's 60 second limit:** files are written one model call at a time, a few per request, and the browser keeps asking until the project is complete. Finished files are saved, so after an error (rate limit, a model that ran out of output space) **Resume** continues with only the missing files. Close the tab and come back later: the task shows **Resume**.
+- Downloads are kept for the newest 20 generated files, so download promptly.
+
+## AI providers and which to use
+
+| Provider | Recommended for | Notes |
+| --- | --- | --- |
+| **Groq** | Command Center chat, task routing, quick drafts and summaries | Very fast open models with small token allowances. Not recommended for building whole projects. |
+| **OpenRouter** | Coding and website builds, or one key for many vendors | Default build model is the `~anthropic/claude-sonnet-latest` alias; choose any model in Settings. |
+| **OpenAI** | General work, planning, coding | `gpt-4.1` is used for builds. |
+| **Google Gemini** | Research, long documents, web UI coding | `gemini-2.5-pro` is used for builds. |
+
+**Automatic routing for coding:** if the selected provider is Groq (or has no key), build tasks use the first configured provider of OpenRouter, OpenAI, Gemini instead, and the task card says so. An employee that is pinned to a specific provider and model on the Employees page is always respected; if that is Groq, you get a warning. Chat, planning and written tasks always use the provider you picked in Settings. Override the model used for builds with `OPENROUTER_CODE_MODEL`, `OPENAI_CODE_MODEL` or `GEMINI_CODE_MODEL`.
+
+**OpenRouter setup:** create a key at openrouter.ai, then paste it in **Settings → AI provider API keys → OpenRouter** (or set `OPENROUTER_API_KEY`) and press **Refresh latest models**. Optional: `OPENROUTER_SITE_URL` and `OPENROUTER_APP_NAME` set the attribution OpenRouter shows for your app.

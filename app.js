@@ -35,7 +35,7 @@ let S = seedState();
 S.online = false;
 S.provider = "built-in";
 S.aiProviders = {};
-const PROVIDER_NAMES = { openai: "OpenAI", groq: "Groq", gemini: "Google Gemini" };
+const PROVIDER_NAMES = { openai: "OpenAI", groq: "Groq", gemini: "Google Gemini", openrouter: "OpenRouter" };
 // Loads each connected provider's real model list with the keys saved in Settings.
 async function loadModels(force = false) {
   try {
@@ -48,7 +48,10 @@ async function loadModels(force = false) {
     }
   } catch (_) { /* keep whatever the page already has */ }
 }
-const PROVIDER_DEFAULT = { openai: "gpt-4.1-mini", groq: "llama-3.3-70b-versatile", gemini: "gemini-2.5-flash" };
+const PROVIDER_DEFAULT = { openai: "gpt-4.1-mini", groq: "llama-3.3-70b-versatile", gemini: "gemini-2.5-flash", openrouter: "openai/gpt-4.1-mini" };
+const providerLabel = p => S.aiProviders?.[p]?.label || PROVIDER_NAMES[p] || p;
+// "light" providers (Groq) are recommended for chat and quick tasks, not for building source code.
+const isLight = p => S.aiProviders?.[p]?.codeRating === "light";
 S.aiSelection = { provider: "openai", model: "gpt-4.1-mini" };
 S.theme = "dark";
 let currentPage = "dashboard";
@@ -181,7 +184,7 @@ function updateStatusPill() {
   const el = $("#systemStatus"); if (!el) return;
   if (S.reconnecting) { el.innerHTML = `<span class="live-dot offline"></span> Reconnecting…`; return; }
   el.innerHTML = S.online
-    ? `<span class="live-dot"></span> API connected · ${S.provider === "openai" ? "AI provider live" : "built-in planner"}`
+    ? `<span class="live-dot"></span> API connected · ${S.provider && S.provider !== "built-in" ? "AI provider live" : "built-in planner"}`
     : `<span class="live-dot offline"></span> Offline demo mode`;
 }
 
@@ -264,8 +267,20 @@ function taskFilterList() {
   const q = taskQuery.toLowerCase();
   return S.tasks.filter(t => (taskFilter === "all" || t.status === taskFilter) && (`${t.title} ${t.project} ${t.assignee}`).toLowerCase().includes(q));
 }
+const activeRuns = new Set();
+// Redraw only the task list (a full render would jump the page back to the top on every build step).
+function refreshTaskList() { const list = $("#taskList"); if (currentPage === "tasks" && list) { list.innerHTML = taskCards(taskFilterList()); refreshIcons(); } }
+function taskAction(t) {
+  const progress = t.buildProgress && t.buildProgress.total ? ` ${t.buildProgress.done}/${t.buildProgress.total} files` : "";
+  if (activeRuns.has(t.id)) return `<span class="status pending">${t.buildProgress?.total ? `Building${progress}…` : "Running…"}</span>`;
+  if (t.executionStatus === "running") return `<span class="status pending">Running…</span>`;
+  if (t.artifactId) return `<button class="btn primary task-run" data-download-artifact="${esc(t.artifactId)}" data-artifact-name="${esc(t.artifactName || "source-code.zip")}">${icon("download", 13)} Source code (.zip)</button>`;
+  const resumable = t.executionStatus === "building" || (t.executionStatus === "failed" && t.buildProgress?.done);
+  if (resumable) return `<button class="btn secondary task-run" data-run-task="${t.id}">${icon("play", 13)} Resume${progress ? ` (${progress.trim()})` : ""}</button>`;
+  return `<button class="btn secondary task-run" data-run-task="${t.id}" ${t.executionStatus === "completed" ? "disabled" : ""}>${icon("play", 13)} ${t.executionStatus === "completed" ? "Done" : "Run"}</button>`;
+}
 function taskCards(list) {
-  return list.map(t => `<article class="task-card"><input type="checkbox" class="task-check" data-complete="${t.id}" ${t.status === "completed" ? "checked" : ""} aria-label="Mark complete"><div class="task-info"><b>${esc(t.title)}</b><small>${esc(t.project)} · Assigned to ${esc(t.assignee)} · ${esc(t.priority)} priority</small>${t.executionStatus === 'completed' && t.result ? `<details class="task-result"><summary>View employee deliverable</summary><div>${esc(t.result).replace(/\n/g, '<br>')}</div></details>` : t.executionStatus === 'failed' ? `<small class="danger-text">Execution failed: ${esc(t.executionError || 'Unknown error')}</small>` : ''}</div>${t.executionStatus === 'running' ? `<span class="status pending">Running…</span>` : `<button class="btn secondary task-run" data-run-task="${t.id}" ${t.executionStatus === 'completed' ? 'disabled' : ''}>${icon('play', 13)} ${t.executionStatus === 'completed' ? 'Done' : 'Run'}</button>`}<button class="status-btn" title="Advance status" data-advance="${t.id}">${status(t.status)}</button><button class="card-more" title="Delete task" data-del-task="${t.id}">${icon("trash-2", 15)}</button></article>`).join("") || `<div class="empty-state"><b>No tasks found</b></div>`;
+  return list.map(t => `<article class="task-card"><input type="checkbox" class="task-check" data-complete="${t.id}" ${t.status === "completed" ? "checked" : ""} aria-label="Mark complete"><div class="task-info"><b>${esc(t.title)}</b><small>${esc(t.project)} · Assigned to ${esc(t.assignee)} · ${esc(t.priority)} priority${t.deliverable === "code" ? " · Source code" : ""}</small>${t.buildNote ? `<small class="muted" style="display:block;margin-top:3px">${esc(t.buildNote)}</small>` : ""}${t.executionStatus === 'completed' && t.result ? `<details class="task-result"><summary>${t.artifactId ? "View delivery summary" : "View employee deliverable"}</summary><div>${esc(t.result).replace(/\n/g, '<br>')}</div></details>` : t.executionStatus === 'failed' ? `<small class="danger-text">Execution failed: ${esc(t.executionError || 'Unknown error')}</small>` : ''}</div>${taskAction(t)}<button class="status-btn" title="Advance status" data-advance="${t.id}">${status(t.status)}</button><button class="card-more" title="Delete task" data-del-task="${t.id}">${icon("trash-2", 15)}</button></article>`).join("") || `<div class="empty-state"><b>No tasks found</b></div>`;
 }
 function renderTasks() {
   const chip = (key, label) => `<button class="btn secondary chip ${taskFilter === key ? "active" : ""}" data-task-filter="${key}">${label}</button>`;
@@ -299,13 +314,19 @@ function renderAnalytics() {
 }
 function renderAdminPanels() {
   if (currentUser?.role !== "admin") return "";
-  return `<section class="panel"><div class="panel-head"><h3>AI provider API keys</h3><span class="status online">Admin only</span></div><p class="muted" style="font-size:11px">Keys are encrypted before database storage and are never returned to the browser.</p>${["openai","groq","gemini"].map(p=>`<div class="key-config"><label class="config-label">${p.toUpperCase()} API key<input id="key-${p}" type="password" autocomplete="new-password" placeholder="${S.aiProviders?.[p]?.configured?"Saved · enter a new key to replace":"Paste API key"}"></label><div class="toolbar"><button class="btn secondary" data-action="save-key" data-provider="${p}">Save key</button><button class="btn secondary" data-action="remove-key" data-provider="${p}">Remove</button><span class="status ${S.aiProviders?.[p]?.configured?"online":"pending"}">${S.aiProviders?.[p]?.configured?"Configured":"Not configured"}</span></div></div>`).join("")}</section><section class="panel"><div class="panel-head"><h3>Account management</h3><span class="status online">Administrator</span></div><form id="createUserForm" class="admin-user-form"><label class="config-label">Full name<input name="name" required maxlength="80"></label><label class="config-label">Email<input name="email" type="email" required></label><label class="config-label">Temporary password<input name="password" type="password" required minlength="12" autocomplete="new-password" placeholder="At least 12 characters"></label><button class="btn primary" type="submit">Create account</button></form><div id="adminUsers" class="admin-users">Loading accounts…</div></section>`;
+  return `<section class="panel"><div class="panel-head"><h3>AI provider API keys</h3><span class="status online">Admin only</span></div><p class="muted" style="font-size:11px">Keys are encrypted before database storage and are never returned to the browser.</p>${["openai","groq","gemini","openrouter"].map(p=>`<div class="key-config"><label class="config-label">${esc(providerLabel(p))} API key${isLight(p) ? " · quick tasks" : ""}<input id="key-${p}" type="password" autocomplete="new-password" placeholder="${S.aiProviders?.[p]?.configured?"Saved · enter a new key to replace":"Paste API key"}"></label><div class="toolbar"><button class="btn secondary" data-action="save-key" data-provider="${p}">Save key</button><button class="btn secondary" data-action="remove-key" data-provider="${p}">Remove</button><span class="status ${S.aiProviders?.[p]?.configured?"online":"pending"}">${S.aiProviders?.[p]?.configured?"Configured":"Not configured"}</span></div></div>`).join("")}</section><section class="panel"><div class="panel-head"><h3>Account management</h3><span class="status online">Administrator</span></div><form id="createUserForm" class="admin-user-form"><label class="config-label">Full name<input name="name" required maxlength="80"></label><label class="config-label">Email<input name="email" type="email" required></label><label class="config-label">Temporary password<input name="password" type="password" required minlength="12" autocomplete="new-password" placeholder="At least 12 characters"></label><button class="btn primary" type="submit">Create account</button></form><div id="adminUsers" class="admin-users">Loading accounts…</div></section>`;
+}
+// Which jobs a provider is recommended for, shown under the provider picker.
+function providerAdvice(name) {
+  const info = S.aiProviders?.[name]; if (!info?.note) return "";
+  const light = info.codeRating === "light";
+  return `<div class="setting-row"><span>${light ? "Recommended for quick tasks" : "Recommended for coding and general work"}<small>${esc(info.note)}</small><small>Best for: ${(info.bestFor || []).map(esc).join(" · ")}</small></span><span class="status ${light ? "pending" : "online"}">${light ? "Not for coding" : "Good for coding"}</span></div>${light ? `<p class="muted" style="font-size:10px;line-height:1.6">Build tasks (portfolios, websites, apps) automatically use OpenRouter, OpenAI or Gemini when one of them has a key, so your source code comes from a stronger model.</p>` : ""}`;
 }
 function renderSettings() {
   const row = (key, label, sub) => `<div class="setting-row"><span>${label}<small>${sub}</small></span><input type="checkbox" class="toggle" data-setting="${key}" ${S.settings[key] ? "checked" : ""}></div>`;
-  const providerOptions = [{id:"openai",name:"OpenAI"},{id:"groq",name:"Groq"},{id:"gemini",name:"Google Gemini"}];
+  const providerOptions = ["openai","groq","gemini","openrouter"].map(id => ({ id, name: providerLabel(id) }));
   const provider = S.aiSelection?.provider || "openai", models = S.aiProviders?.[provider]?.models || [], modelError = S.aiProviders?.[provider]?.error || "";
-  return `${heading("Settings", "Configure your workspace, AI engine and appearance.")}<div class="settings-grid"><section class="panel"><div class="panel-head"><h3>Company preferences</h3></div>${row("autoAssign", "Automatic task assignment", "Maya turns Command Center requests into tasks.")}${row("requireApproval", "Require CEO approval for external actions", "Pause sensitive actions until approved.")}${row("notifications", "Real-time notifications", "Show approvals and activity in the notification bell.")}${row("parallel", "Allow parallel execution", "Run independent tasks simultaneously.")}</section><section class="panel"><div class="panel-head"><h3>AI provider & model</h3></div><label class="config-label">Provider<select id="aiProvider">${providerOptions.map(p=>`<option value="${p.id}" ${provider===p.id?"selected":""}>${p.name}${S.aiProviders?.[p.id]?.configured?" · Connected":" · Key required"}</option>`).join("")}</select></label><label class="config-label">Model<select id="aiModel" ${models.length ? "" : "disabled"}>${models.length ? models.map(m=>`<option value="${esc(m)}" ${S.aiSelection?.model===m?"selected":""}>${esc(m)}</option>`).join("") : `<option>${S.aiProviders?.[provider]?.configured ? "No models available" : "Save an API key to load models"}</option>`}</select></label>${modelError ? `<p class="muted" style="font-size:11px;color:#f2b84b">${esc(modelError)}</p>` : ""}<button class="btn secondary" data-action="refresh-models" data-provider="${provider}">↻ Refresh latest models</button><p class="muted" style="font-size:10px;line-height:1.6">${models.length} model${models.length === 1 ? "" : "s"} loaded from the provider's live catalogue using the saved key.${currentUser?.role === "admin" ? "" : " API keys are configured by the administrator."}</p><div class="setting-row"><span>API status<small>${S.aiProviders?.[provider]?.configured?"Key detected on server":"Provider key not configured"}</small></span><span class="status ${S.aiProviders?.[provider]?.configured?"online":"pending"}">${S.aiProviders?.[provider]?.configured?"Ready":"Setup needed"}</span></div><div class="setting-row"><span>Storage<small>${S.online ? "Server database" : "Browser only"}</small></span><span class="status ${S.online ? "online" : "pending"}">${S.online ? "API connected" : "Offline demo"}</span></div></section><section class="panel"><div class="panel-head"><h3>Workspace tools</h3></div><div class="toolbar"><button class="btn secondary" data-action="provider-info">Provider setup guide</button><button class="btn secondary danger-text" data-action="reset-data">${icon("rotate-ccw")} Reset demo data</button></div></section>${renderAdminPanels()}</div>`;
+  return `${heading("Settings", "Configure your workspace, AI engine and appearance.")}<div class="settings-grid"><section class="panel"><div class="panel-head"><h3>Company preferences</h3></div>${row("autoAssign", "Automatic task assignment", "Maya turns Command Center requests into tasks.")}${row("requireApproval", "Require CEO approval for external actions", "Pause sensitive actions until approved.")}${row("notifications", "Real-time notifications", "Show approvals and activity in the notification bell.")}${row("parallel", "Allow parallel execution", "Run independent tasks simultaneously.")}</section><section class="panel"><div class="panel-head"><h3>AI provider & model</h3></div><label class="config-label">Provider<select id="aiProvider">${providerOptions.map(p=>`<option value="${p.id}" ${provider===p.id?"selected":""}>${p.name}${S.aiProviders?.[p.id]?.configured?" · Connected":" · Key required"}${isLight(p.id) ? " · best for quick tasks" : ""}</option>`).join("")}</select></label><label class="config-label">Model<select id="aiModel" ${models.length ? "" : "disabled"}>${models.length ? models.map(m=>`<option value="${esc(m)}" ${S.aiSelection?.model===m?"selected":""}>${esc(m)}</option>`).join("") : `<option>${S.aiProviders?.[provider]?.configured ? "No models available" : "Save an API key to load models"}</option>`}</select></label>${modelError ? `<p class="muted" style="font-size:11px;color:#f2b84b">${esc(modelError)}</p>` : ""}${providerAdvice(provider)}<button class="btn secondary" data-action="refresh-models" data-provider="${provider}">↻ Refresh latest models</button><p class="muted" style="font-size:10px;line-height:1.6">${models.length} model${models.length === 1 ? "" : "s"} loaded from the provider's live catalogue using the saved key.${currentUser?.role === "admin" ? "" : " API keys are configured by the administrator."}</p><div class="setting-row"><span>API status<small>${S.aiProviders?.[provider]?.configured?"Key detected on server":"Provider key not configured"}</small></span><span class="status ${S.aiProviders?.[provider]?.configured?"online":"pending"}">${S.aiProviders?.[provider]?.configured?"Ready":"Setup needed"}</span></div><div class="setting-row"><span>Storage<small>${S.online ? "Server database" : "Browser only"}</small></span><span class="status ${S.online ? "online" : "pending"}">${S.online ? "API connected" : "Offline demo"}</span></div></section><section class="panel"><div class="panel-head"><h3>Workspace tools</h3></div><div class="toolbar"><button class="btn secondary" data-action="provider-info">Provider setup guide</button><button class="btn secondary danger-text" data-action="reset-data">${icon("rotate-ccw")} Reset demo data</button></div></section>${renderAdminPanels()}</div>`;
 }
 
 // Office sprites: 4x4 sheets (rows: down, up, left, right · 4 walk frames per row), see /sprites.
@@ -386,7 +407,7 @@ function render(page = currentPage) {
 /* ---------- Employee modal (static markup in index.html) ---------- */
 function fillEmployeeModels(emp) {
   const select = $("#employeeModel"), current = emp?.model ? `${emp.provider || ""}|${emp.model}` : "";
-  const groups = Object.entries(S.aiProviders || {}).filter(([, v]) => v.configured && v.models?.length).map(([name, v]) => `<optgroup label="${esc(PROVIDER_NAMES[name] || name)}">${v.models.map(m => `<option value="${esc(name)}|${esc(m)}">${esc(m)}</option>`).join("")}</optgroup>`).join("");
+  const groups = Object.entries(S.aiProviders || {}).filter(([, v]) => v.configured && v.models?.length).map(([name, v]) => `<optgroup label="${esc(providerLabel(name))}${v.codeRating === "light" ? " (fast, not for coding)" : ""}">${v.models.map(m => `<option value="${esc(name)}|${esc(m)}">${esc(m)}</option>`).join("")}</optgroup>`).join("");
   const legacy = current && !select.querySelector(`[value="${CSS.escape(current)}"]`) && !groups.includes(`value="${esc(current)}"`) ? `<option value="${esc(current)}">${esc(emp.model)} (not in current catalogue)</option>` : "";
   select.innerHTML = `<option value="">Workspace default (set in Settings)</option>${legacy}${groups}`;
   select.value = current;
@@ -411,13 +432,16 @@ function closeModal() { const el = $("#modalBackdrop"); if (!el.classList.contai
 
 /* ---------- Actions ---------- */
 const assigneeNames = () => S.employees.filter(e => e.status !== "paused").map(e => e.name);
+const DELIVERABLES = { auto: "Automatic (building tasks deliver source code)", code: "Source code ZIP", text: "Written result" };
 function newTaskDialog() {
   dialog({ title: "Create task", subtitle: "Assign work to an AI employee.", submit: "Create task", fields: [
     { name: "title", label: "Task title", required: true, placeholder: "e.g. Draft the launch announcement" },
     { name: "project", label: "Project", type: "select", options: ["General", ...S.projects.map(p => p.name)], value: "General" },
     { name: "assignee", label: "Assignee", type: "select", options: assigneeNames().length ? assigneeNames() : ["Unassigned"], value: assigneeNames()[0] },
+    { name: "details", label: "Brief (optional)", type: "textarea", placeholder: "e.g. Name, profession, projects to show, colours, links. The more you tell the employee, the less placeholder text you get." },
+    { name: "deliverable", label: "Deliverable", type: "select", options: Object.values(DELIVERABLES), value: DELIVERABLES.auto },
     { name: "priority", label: "Priority", type: "select", options: ["Low", "Medium", "High"], value: "Medium" }
-  ], onSubmit: async v => { await createRecord("tasks", { title: v.title.trim(), project: v.project, assignee: v.assignee, priority: v.priority, status: "pending" }, "plus", r => `New task: ${r.title}`); render("tasks"); toast("Task created"); } });
+  ], onSubmit: async v => { await createRecord("tasks", { title: v.title.trim(), details: (v.details || "").trim(), deliverable: Object.keys(DELIVERABLES).find(k => DELIVERABLES[k] === v.deliverable) || "auto", project: v.project, assignee: v.assignee, priority: v.priority, status: "pending" }, "plus", r => `New task: ${r.title}`); render("tasks"); toast("Task created"); } });
 }
 function newProjectDialog() {
   dialog({ title: "New project", subtitle: "Create a company initiative.", submit: "Create project", fields: [
@@ -537,7 +561,7 @@ async function runAction(action, source = null) {
   else if (action === "add-node") nodeDialog();
   else if (action === "rename-workflow") dialog({ title: "Rename workflow", fields: [{ name: "name", label: "Workflow name", required: true, value: wfDraft.name }], onSubmit: v => { wfDraft.name = v.name.trim(); render("workflow"); } });
   else if (action === "office-tour") toast("Welcome to NEXUS HQ. Select an employee to inspect their workstation.");
-  else if (action === "provider-info") dialog({ title: "Connect an AI provider", subtitle: "Server-side setup", body: `<p class="muted" style="font-size:12px;line-height:1.7">1. In Vercel (Project Settings → Environment Variables) or your local <code>.env</code>, set <code>OPENAI_API_KEY</code>.<br>2. Optionally set <code>OPENAI_MODEL</code> and <code>OPENAI_BASE_URL</code> for any OpenAI-compatible provider.<br>3. Redeploy or restart. Command Center will switch from the built-in planner to your model automatically.<br><br>Keys stay on the server and are never exposed to the browser.</p>` });
+  else if (action === "provider-info") dialog({ title: "Connect an AI provider", subtitle: "Server-side setup", body: `<p class="muted" style="font-size:12px;line-height:1.7">The easiest way: open <b>Settings → AI provider API keys</b> (administrator) and paste a key for OpenAI, Groq, Google Gemini or OpenRouter. Or set <code>OPENAI_API_KEY</code>, <code>GROQ_API_KEY</code>, <code>GEMINI_API_KEY</code> or <code>OPENROUTER_API_KEY</code> in Vercel (Project Settings → Environment Variables) or your local <code>.env</code>, then redeploy.<br><br><b>Which one?</b> Groq is very fast, so use it for Command Center chat and quick tasks. For building portfolios, websites and apps use OpenRouter (for example a Claude Sonnet model), OpenAI or Gemini. NEXUS switches build tasks to one of those automatically when Groq is selected.<br><br>Keys stay on the server and are never exposed to the browser.</p>` });
   else if (action === "save-key") { const provider = source?.dataset.provider; const field = document.getElementById(`key-${provider}`); if (!field?.value.trim()) return toast("Enter an API key first"); await api(`/admin/ai-keys/${provider}`, { method: "PUT", body: { apiKey: field.value.trim() } }); field.value = ""; const data = await api("/bootstrap"); S.aiProviders = data.aiProviders; await loadModels(true); render("settings"); const v = S.aiProviders[provider]; toast(v?.error ? `Key saved, but: ${v.error}` : `${provider} key saved · ${v?.models?.length || 0} models loaded`); }
   else if (action === "remove-key") { const provider = source?.dataset.provider; await api(`/admin/ai-keys/${provider}`, { method: "DELETE" }); const data = await api("/bootstrap"); S.aiProviders = data.aiProviders; await loadModels(true); render("settings"); toast(`${provider} key removed`); }
   else if (action === "refresh-models") { await loadModels(true); render("settings"); const v = S.aiProviders[source?.dataset.provider]; toast(v?.error ? v.error : `${v?.models?.length || 0} models loaded`); }
@@ -558,7 +582,7 @@ document.addEventListener("click", async e => {
   try {
     const bell = t.closest("[data-bell]"); if (bell) return openNotifications(bell);
     const more = t.closest("[data-profile-more]"); if (more) return openProfileMenu(more);
-    const download = t.closest("[data-download-artifact]"); if (download) { const response = await fetch(`/api/artifacts/${encodeURIComponent(download.dataset.downloadArtifact)}/download`, { headers: authToken ? { Authorization: `Bearer ${authToken}` } : {} }); if (!response.ok) throw new Error("Artifact download failed"); const blob = await response.blob(); const url = URL.createObjectURL(blob); const a = document.createElement("a"); a.href = url; a.download = S.artifacts.find(x => x.id === download.dataset.downloadArtifact)?.name || "nexus-deliverable"; a.click(); URL.revokeObjectURL(url); return; }
+    const download = t.closest("[data-download-artifact]"); if (download) { const response = await fetch(`/api/artifacts/${encodeURIComponent(download.dataset.downloadArtifact)}/download`, { headers: authToken ? { Authorization: `Bearer ${authToken}` } : {} }); if (!response.ok) throw new Error("Artifact download failed"); const blob = await response.blob(); const url = URL.createObjectURL(blob); const a = document.createElement("a"); a.href = url; a.download = download.dataset.artifactName || S.artifacts.find(x => x.id === download.dataset.downloadArtifact)?.name || "nexus-deliverable"; a.click(); URL.revokeObjectURL(url); return; }
     const nav = t.closest("[data-page]"); if (nav) { closePopovers(); render(nav.dataset.page); if (nav.dataset.page === "settings") loadAdminUsers(); $("#sidebar").classList.remove("open"); return; }
     const edit = t.closest("[data-edit]"); if (edit) return openEmployeeModal(S.employees.find(x => x.id == edit.dataset.edit));
     if (t.closest("[data-workspace]")) return openWorkspace();
@@ -588,16 +612,26 @@ document.addEventListener("click", async e => {
     const runTask = t.closest("[data-run-task]");
     if (runTask) {
       if (!S.online) return toast("Connect the NEXUS API and configure an AI provider to execute tasks.");
-      const taskId = runTask.dataset.runTask; runTask.disabled = true; runTask.textContent = "Running…";
+      const taskId = Number(runTask.dataset.runTask);
+      if (activeRuns.has(taskId)) return;
+      activeRuns.add(taskId); refreshTaskList();
       try {
-        const updated = await api(`/tasks/${taskId}/run`, { method: "POST" });
-        const i = S.tasks.findIndex(x => x.id == taskId); if (i >= 0) S.tasks[i] = updated;
-        persist(); render("tasks"); toast("Employee delivered the task result");
+        // Building tasks are produced in steps (a few files per request, to fit the server's time limit),
+        // so keep asking until the server reports the task is no longer "building".
+        let updated, steps = 0;
+        do {
+          updated = await api(`/tasks/${taskId}/run`, { method: "POST", body: { provider: S.aiSelection?.provider, model: S.aiSelection?.model } });
+          const i = S.tasks.findIndex(x => x.id == taskId); if (i >= 0) S.tasks[i] = updated;
+          refreshTaskList();
+        } while (updated.executionStatus === "building" && ++steps < 20);
+        if (updated.artifactId) { try { S.artifacts = await api("/artifacts"); } catch (_) { /* list refreshes later */ } }
+        await refreshActivity(); persist();
+        toast(updated.artifactId ? "Source code is ready to download" : "Employee delivered the task result");
       } catch (err) {
-        try { const latest = await api("/tasks"); const i = S.tasks.findIndex(x => x.id == taskId); const saved = latest.find(x => x.id == taskId); if (i >= 0 && saved) S.tasks[i] = saved; persist(); render("tasks"); }
-        catch (_) { runTask.disabled = false; runTask.innerHTML = `${icon("play", 13)} Run`; refreshIcons(); }
+        try { const latest = await api("/tasks"); const i = S.tasks.findIndex(x => x.id == taskId); const saved = latest.find(x => x.id == taskId); if (i >= 0 && saved) S.tasks[i] = saved; persist(); }
+        catch (_) { /* keep what is on screen */ }
         toast(err.message || "Task execution failed");
-      }
+      } finally { activeRuns.delete(taskId); refreshTaskList(); }
       return;
     }
     const adv = t.closest("[data-advance]");
@@ -639,7 +673,7 @@ document.addEventListener("change", e => {
 });
 
 document.addEventListener("submit", async e => {
-  if (e.target.id === "developerForm") { e.preventDefault(); const form=e.target, button=form.querySelector('button[type="submit"]'), output=$('#developerResult'); button.disabled=true; button.textContent='Building project…'; try { const result=await api('/developer/build',{method:'POST',body:{prompt:form.elements.namedItem('prompt').value,provider:S.aiSelection?.provider,model:S.aiSelection?.model}}); output.innerHTML=`<b>${esc(result.artifact.name)}</b><br>${result.files.map(esc).join('<br>')}<br><button class="btn secondary" data-download-artifact="${esc(result.artifact.id)}">Download project ZIP</button>`; const arts=await api('/artifacts'); S.artifacts=arts; toast('Project generated'); } catch(err) { output.textContent=err.message; } finally { button.disabled=false; button.innerHTML=`${icon('wand-sparkles')} Build project ZIP`; refreshIcons(); } return; }
+  if (e.target.id === "developerForm") { e.preventDefault(); const form=e.target, button=form.querySelector('button[type="submit"]'), output=$('#developerResult'); button.disabled=true; button.textContent='Building project…'; try { const result=await api('/developer/build',{method:'POST',body:{prompt:form.elements.namedItem('prompt').value,provider:S.aiSelection?.provider,model:S.aiSelection?.model}}); output.innerHTML=`<b>${esc(result.artifact.name)}</b><br>${result.warning ? `<small class="muted">${esc(result.warning)}</small><br>` : ''}${result.files.map(esc).join('<br>')}<br><button class="btn secondary" data-download-artifact="${esc(result.artifact.id)}">Download project ZIP</button>`; const arts=await api('/artifacts'); S.artifacts=arts; toast('Project generated'); } catch(err) { output.textContent=err.message; } finally { button.disabled=false; button.innerHTML=`${icon('wand-sparkles')} Build project ZIP`; refreshIcons(); } return; }
   if (e.target.id === "sandboxForm") { e.preventDefault(); const form=e.target, button=form.querySelector('button[type="submit"]'), output=$('#sandboxResult'); button.disabled=true; button.textContent='Executing…'; try { const result=await api('/developer/execute',{method:'POST',body:{language:form.elements.namedItem('language').value,code:form.elements.namedItem('code').value,stdin:form.elements.namedItem('stdin').value}}); output.textContent=`Exit code: ${result.code}\n\nSTDOUT:\n${result.stdout || '(empty)'}\n\nSTDERR:\n${result.stderr || '(empty)'}`; } catch(err) { output.textContent=err.message; } finally { button.disabled=false; button.innerHTML=`${icon('play')} Run in sandbox`; refreshIcons(); } return; }
   if (e.target.id === "researchForm") { e.preventDefault(); const form=e.target, button=form.querySelector('button[type="submit"]'), output=$('#researchResult'); button.disabled=true; button.textContent='Searching…'; try { const result=await api('/research/search',{method:'POST',body:{query:form.elements.namedItem('query').value}}); output.innerHTML=`${result.answer?`<p>${esc(result.answer)}</p>`:''}${result.results.map(r=>`<article class="admin-user"><span><b>${esc(r.title)}</b><small>${esc(r.content)}</small><a href="${esc(r.url)}" target="_blank" rel="noopener">Open source</a></span></article>`).join('')}`; } catch(err) { output.textContent=err.message; } finally { button.disabled=false; button.innerHTML=`${icon('search')} Research web`; refreshIcons(); } return; }
   if (e.target.id === "agentForm") { e.preventDefault(); const form=e.target, button=form.querySelector('button[type="submit"]'); const employeeIds=[...form.querySelectorAll('input[name="employeeIds"]:checked')].map(x=>Number(x.value)); button.disabled=true; button.textContent='Agents working…'; try { const result=await api('/agents/run',{method:'POST',body:{title:form.elements.namedItem('title').value,brief:form.elements.namedItem('brief').value,employeeIds,provider:S.aiSelection?.provider,model:S.aiSelection?.model}}); const [runs,artifacts]=await Promise.all([api('/agents/runs'),api('/artifacts')]); S.agentRuns=runs; S.artifacts=artifacts; render('studio'); toast(result.status==='awaiting_approval'?'Team finished — awaiting approval':'AI team completed'); } catch(err) { toast(err.message); } finally { const b=$('#agentForm button[type="submit"]'); if(b){b.disabled=false;b.innerHTML=`${icon('workflow')} Run AI team`;refreshIcons();} } return; }
