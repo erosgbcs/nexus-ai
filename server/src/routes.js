@@ -42,6 +42,8 @@ const adminOnly = (req, res, next) => req.user?.role === 'admin' && req.user.ema
 // Regular accounts can read the workspace and manage tasks. Everything that changes the team, settings
 // or deletes data is administrator-only, and so is anything that spends AI credits or calls outside
 // services (set ALLOW_USER_AI=true to let regular accounts use the AI features as well).
+// An employee with their own provider/model uses it; otherwise the model chosen in Settings applies.
+const employeeSelection = (employee, body = {}) => (employee?.provider && employee?.model ? { provider: employee.provider, model: employee.model } : { provider: body?.provider, model: body?.model });
 const aiAccess = (req, res, next) => (req.user?.role === 'admin' || process.env.ALLOW_USER_AI === 'true') ? next() : res.status(403).json({ error: 'Only the administrator can use AI features on this workspace.' });
 const adminWrite = (req, res, next) => req.user?.role === 'admin' ? next() : res.status(403).json({ error: 'Only the administrator can do this.' });
 
@@ -137,24 +139,53 @@ router.delete('/admin/ai-keys/:provider', adminOnly, wrap(async (req, res) => {
   res.json({ provider: req.params.provider, configured: false });
 }));
 router.get('/admin/audit', adminOnly, wrap(async (_req, res) => res.json((await readStore()).audit.slice(0, 100))));
-router.get('/ai/models/:provider', aiAccess, aiLimiter, wrap(async (req, res) => {
-  const provider = PROVIDERS[req.params.provider];
-  if (!provider) throw bad('Unsupported AI provider.');
-  const db = await readStore();
+// Live model catalogue per provider, using the key saved by the administrator (or the environment fallback).
+// Non-chat models (embeddings, speech, image, moderation) are removed. Results are cached for 5 minutes.
+const NON_CHAT_MODEL = /(embed|whisper|tts|dall-e|moderation|audio|realtime|image|transcribe|davinci|babbage|guard|playai|orpheus|imagen|veo|aqa|learnlm|search-preview)/i;
+const modelCache = new Map();
+async function providerApiKey(db, name) {
   let key = '';
-  try { key = db.aiKeys?.[req.params.provider] ? decryptSecret(db.aiKeys[req.params.provider]) : ''; } catch (_) {}
-  key = key || process.env[provider.key] || '';
-  if (!key) return res.status(400).json({ error: `Configure the ${req.params.provider} API key first.` });
-  const base = (process.env[`${req.params.provider.toUpperCase()}_BASE_URL`] || provider.base).replace(/\/$/, '');
+  try { key = db.aiKeys?.[name] ? decryptSecret(db.aiKeys[name]) : ''; } catch (_) {}
+  return key || process.env[PROVIDERS[name].key] || '';
+}
+async function fetchModels(db, name, force = false) {
+  const key = await providerApiKey(db, name);
+  if (!key) return { configured: false, models: [], error: '' };
+  const cacheId = `${name}:${crypto.createHash('sha256').update(key).digest('hex').slice(0, 12)}`;
+  const hit = modelCache.get(cacheId);
+  if (!force && hit && hit.at > Date.now() - 5 * 60_000) return hit.value;
+  const provider = PROVIDERS[name];
+  const base = (process.env[`${name.toUpperCase()}_BASE_URL`] || provider.base).replace(/\/$/, '');
   let url = `${base}/models`, headers = { Authorization: `Bearer ${key}` };
-  if (req.params.provider === 'gemini') { url = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`; headers = {}; }
-  const response = await fetch(url, { headers, signal: AbortSignal.timeout(15000) });
-  if (!response.ok) throw Object.assign(new Error(`Provider model list failed (${response.status}). Check the API key and permissions.`), { status: 502 });
-  const payload = await response.json();
-  const models = req.params.provider === 'gemini'
-    ? (payload.models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent')).map(m => m.name.replace(/^models\//, '')).sort()
-    : (payload.data || []).map(m => m.id).filter(Boolean).sort();
-  res.json({ provider: req.params.provider, models });
+  if (name === 'gemini') { url = 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=200'; headers = { 'x-goog-api-key': key }; }
+  let value;
+  try {
+    const response = await fetch(url, { headers, signal: AbortSignal.timeout(15000) });
+    if (!response.ok) throw new Error(response.status === 401 || response.status === 403 ? 'The provider rejected this API key.' : `The provider returned ${response.status}.`);
+    const payload = await response.json();
+    const ids = name === 'gemini'
+      ? (payload.models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent')).map(m => String(m.name).replace(/^models\//, ''))
+      : (payload.data || []).map(m => m.id);
+    const models = [...new Set(ids.filter(id => id && !NON_CHAT_MODEL.test(id)))].sort();
+    value = { configured: true, models, error: models.length ? '' : 'The provider returned no chat models.' };
+  } catch (error) {
+    value = { configured: true, models: [], error: error.name === 'TimeoutError' ? 'The provider did not answer in time.' : error.message };
+  }
+  if (!value.error) modelCache.set(cacheId, { at: Date.now(), value });
+  return value;
+}
+router.get('/ai/models', aiLimiter, wrap(async (req, res) => {
+  const db = await readStore();
+  const names = Object.keys(PROVIDERS);
+  const results = await Promise.all(names.map(name => fetchModels(db, name, req.query.refresh === '1')));
+  res.json({ providers: Object.fromEntries(names.map((name, i) => [name, results[i]])) });
+}));
+router.get('/ai/models/:provider', aiLimiter, wrap(async (req, res) => {
+  if (!PROVIDERS[req.params.provider]) throw bad('Unsupported AI provider.');
+  const result = await fetchModels(await readStore(), req.params.provider, req.query.refresh === '1');
+  if (!result.configured) return res.status(400).json({ error: `Configure the ${req.params.provider} API key first.` });
+  if (result.error) return res.status(502).json({ error: result.error });
+  res.json({ provider: req.params.provider, models: result.models });
 }));
 
 
@@ -163,11 +194,13 @@ const schemas = {
   employees: {
     create(b) {
       if (!text(b.name) || !text(b.role)) throw bad('name and role are required.');
-      return { name: text(b.name, 60), role: text(b.role, 80), department: text(b.department, 60) || 'Operations', model: text(b.model, 60) || 'GPT-4.1', status: EMPLOYEE_STATUS.includes(b.status) ? b.status : 'online', instructions: text(b.instructions, 1000), tasks: Number.isInteger(b.tasks) && b.tasks >= 0 ? b.tasks : 0 };
+      return { name: text(b.name, 60), role: text(b.role, 80), department: text(b.department, 60) || 'Operations', provider: modelProvider(b.provider), model: modelId(b.model), status: EMPLOYEE_STATUS.includes(b.status) ? b.status : 'online', instructions: text(b.instructions, 1000), tasks: Number.isInteger(b.tasks) && b.tasks >= 0 ? b.tasks : 0 };
     },
     patch(b) {
       const out = {};
-      for (const k of ['name', 'role', 'department', 'model', 'instructions']) if (k in b) out[k] = text(b[k], k === 'instructions' ? 1000 : 80);
+      for (const k of ['name', 'role', 'department', 'instructions']) if (k in b) out[k] = text(b[k], k === 'instructions' ? 1000 : 80);
+      if ('provider' in b) out.provider = modelProvider(b.provider);
+      if ('model' in b) out.model = modelId(b.model);
       if ('status' in b) { if (!EMPLOYEE_STATUS.includes(b.status)) throw bad('Invalid status.'); out.status = b.status; }
       if ('tasks' in b && Number.isInteger(b.tasks) && b.tasks >= 0) out.tasks = b.tasks;
       return out;
@@ -207,6 +240,8 @@ const schemas = {
   }
 };
 
+const modelProvider = v => (typeof v === 'string' && Object.hasOwn(PROVIDERS, v) ? v : '');
+const modelId = v => (typeof v === 'string' && /^[a-zA-Z0-9._:/ -]{1,120}$/.test(v.trim()) ? v.trim() : '');
 const nextId = list => list.reduce((max, item) => Math.max(max, Number(item.id) || 0), 0) + 1;
 function logActivity(db, icon, title, detail = '') {
   db.activity.unshift({ id: Date.now() + Math.floor(Math.random() * 1000), icon, title, detail, createdAt: new Date().toISOString() });
@@ -307,19 +342,20 @@ router.post('/tasks/:id/run', aiAccess, aiLimiter, wrap(async (req, res) => {
     if (!employee) return { error: 'Assign this task to an existing AI employee before running it.', status: 400 };
     if (employee.status === 'paused') return { error: 'This employee is paused. Activate them before running the task.', status: 409 };
     task.executionStatus = 'running'; task.executionError = ''; task.startedAt = new Date().toISOString(); task.status = 'in-progress';
+    if (employee.status === 'online' || employee.status === 'idle') employee.status = 'working';
     logActivity(db, 'play', `${employee.name} started work`, task.title);
     return { task: { ...task }, employee: { ...employee } };
   });
   if (started.error) return res.status(started.status).json({ error: started.error });
   try {
-    const result = await executeTask(started.task, started.employee, await readStore(), { provider: req.body?.provider, model: req.body?.model });
+    const result = await executeTask(started.task, started.employee, await readStore(), employeeSelection(started.employee, req.body));
     const saved = await updateStore(db => {
       const task = db.tasks.find(t => t.id === id);
       if (!task) return null;
       task.result = result; task.executionStatus = 'completed'; task.executionError = '';
       task.completedAt = new Date().toISOString(); task.status = 'completed';
       const employee = db.employees.find(e => e.id === task.assigneeId);
-      if (employee) employee.tasks = (employee.tasks || 0) + 1;
+      if (employee) { employee.tasks = (employee.tasks || 0) + 1; if (employee.status === 'working') employee.status = 'online'; }
       logActivity(db, 'check', `${started.employee.name} delivered a task`, task.title);
       return task;
     });
@@ -327,7 +363,7 @@ router.post('/tasks/:id/run', aiAccess, aiLimiter, wrap(async (req, res) => {
   } catch (error) {
     await updateStore(db => {
       const task = db.tasks.find(t => t.id === id);
-      if (task) { task.executionStatus = 'failed'; task.executionError = text(error.message, 500) || 'Execution failed.'; task.status = 'pending'; }
+      if (task) { task.executionStatus = 'failed'; task.executionError = text(error.message, 500) || 'Execution failed.'; task.status = 'pending'; const emp = db.employees.find(e => e.id === task.assigneeId); if (emp && emp.status === 'working') emp.status = 'online'; }
       logActivity(db, 'alert-circle', `${started.employee.name} could not complete a task`, started.task.title);
     });
     const status = error.status || 502;
@@ -391,6 +427,8 @@ router.patch('/settings', adminWrite, wrap(async (req, res) => {
   const allowed = ['autoAssign', 'requireApproval', 'notifications', 'parallel'];
   const settings = await updateStore(db => {
     for (const k of allowed) if (typeof req.body?.[k] === 'boolean') db.settings[k] = req.body[k];
+    if (typeof req.body?.workspaceName === 'string') db.settings.workspaceName = text(req.body.workspaceName, 40) || 'Nexus Workspace';
+    if (typeof req.body?.workspaceTagline === 'string') db.settings.workspaceTagline = text(req.body.workspaceTagline, 40);
     return db.settings;
   });
   res.json(settings);
@@ -471,7 +509,7 @@ router.post('/agents/run', aiAccess, aiLimiter, wrap(async (req, res) => {
       const employee = initial.employees[i];
       await updateStore(db => { const r = db.agentRuns.find(x => x.id === initial.run.id); r.steps[i].status = 'running'; r.updatedAt = new Date().toISOString(); });
       const db = await readStore();
-      const result = await completion(db, { provider: req.body?.provider, model: req.body?.model }, [
+      const result = await completion(db, employeeSelection(employee, req.body), [
         { role: 'system', content: `You are ${employee.name}, ${employee.role} in ${employee.department}. ${employee.instructions || ''} Complete your assigned part and return a useful deliverable. Use the previous employee handoff as context. Be explicit about assumptions and unresolved work.` },
         { role: 'user', content: `Overall assignment: ${brief}\nYour responsibility: ${employee.role}\nPrevious handoff:\n${previous || 'You are the first employee; define your contribution.'}\nProduce your actual work now.` }
       ], 2500, 14000);
