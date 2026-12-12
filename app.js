@@ -326,13 +326,21 @@ function renderSettings() {
   return `${heading("Settings", "Configure your workspace, AI engine and appearance.")}<div class="settings-grid"><section class="panel"><div class="panel-head"><h3>Company preferences</h3></div>${row("autoAssign", "Automatic task assignment", "Maya turns Command Center requests into tasks.")}${row("requireApproval", "Require CEO approval for external actions", "Pause sensitive actions until approved.")}${row("notifications", "Real-time notifications", "Show approvals and activity in the notification bell.")}${row("parallel", "Allow parallel execution", "Run independent tasks simultaneously.")}</section><section class="panel"><div class="panel-head"><h3>AI provider & model</h3></div><label class="config-label">Provider<select id="aiProvider">${providerOptions.map(p=>`<option value="${p.id}" ${provider===p.id?"selected":""}>${p.name}${S.aiProviders?.[p.id]?.configured?" · Connected":" · Key required"}</option>`).join("")}</select></label><label class="config-label">Model<select id="aiModel">${models.map(m=>`<option value="${esc(m)}" ${S.aiSelection?.model===m?"selected":""}>${esc(m)}</option>`).join("")}</select></label><button class="btn secondary" data-action="refresh-models" data-provider="${provider}">↻ Refresh latest models</button><p class="muted" style="font-size:10px;line-height:1.6">Models load from the provider's live catalogue. API keys are configured below by the administrator.</p><div class="setting-row"><span>API status<small>${S.aiProviders?.[provider]?.configured?"Key detected on server":"Provider key not configured"}</small></span><span class="status ${S.aiProviders?.[provider]?.configured?"online":"pending"}">${S.aiProviders?.[provider]?.configured?"Ready":"Setup needed"}</span></div><div class="setting-row"><span>Storage<small>${S.online ? "Server database" : "Browser only"}</small></span><span class="status ${S.online ? "online" : "pending"}">${S.online ? "API connected" : "Offline demo"}</span></div></section><section class="panel"><div class="panel-head"><h3>Workspace tools</h3></div><div class="toolbar"><button class="btn secondary" data-action="provider-info">Provider setup guide</button><button class="btn secondary danger-text" data-action="reset-data">${icon("rotate-ccw")} Reset demo data</button></div></section>${renderAdminPanels()}</div>`;
 }
 
-const officeSpots = [{ x: 18, y: 24 }, { x: 36, y: 24 }, { x: 18, y: 46 }, { x: 36, y: 46 }, { x: 70, y: 22 }, { x: 85, y: 22 }, { x: 70, y: 47 }, { x: 85, y: 47 }];
+const officeSpots = [{ x: 13, y: 33 }, { x: 31, y: 33 }, { x: 13, y: 74 }, { x: 31, y: 74 }, { x: 56, y: 31 }, { x: 84, y: 31 }, { x: 56, y: 80 }, { x: 84, y: 82 }];
+// Office character sprites: 4x4 sheets (rows: down, up, left, right · 4 walk frames per row), see /sprites.
+const OFFICE_SPRITES = ["dev", "bun", "phones", "glasses"];
+const OFFICE_SPRITE_BY_NAME = { maya: "bun", alex: "dev", ethan: "phones", sofia: "glasses" };
+const OFFICE_DIRS = { down: 0, up: 1, left: 2, right: 3 };
+const officeSpriteFor = e => OFFICE_SPRITE_BY_NAME[String(e.name || "").toLowerCase()] || OFFICE_SPRITES[Math.abs(Number(e.id) || 0) % OFFICE_SPRITES.length];
+const officeMotion = {}; // employee id -> { x, y, dir, walking } so positions survive re-renders
 function renderOffice() {
   const people = S.employees.map((e, i) => {
     const spot = officeSpots[i % officeSpots.length], roaming = e.status === "working";
-    const x = spot.x + (roaming ? ((i % 2) * 2 - 1) * 3 : 0), y = spot.y + (roaming ? ((i % 3) - 1) * 2 : 0);
+    const m = officeMotion[e.id] || {};
+    const x = m.x ?? spot.x + (roaming ? ((i % 2) * 2 - 1) * 3 : 0), y = m.y ?? spot.y + (roaming ? ((i % 3) - 1) * 2 : 0);
+    const dir = roaming && m.dir ? m.dir : "down", walking = roaming && m.walking;
     const action = e.status === "working" ? "Working at computer" : e.status === "paused" ? "Away from desk" : e.status === "idle" ? "Taking a break" : "At workstation";
-    return `<button class="office-person ${roaming ? "is-working" : ""} ${e.status === "paused" ? "is-away" : ""}" style="--x:${x}%;--y:${y}%;--delay:${(i * .7) % 4}s" data-office-employee="${e.id}" title="${esc(e.name)} — ${action}"><span class="person-avatar">${esc(e.name.slice(0, 1).toUpperCase())}</span><span class="person-label">${esc(e.name)}</span><span class="person-state">${roaming ? "● Working" : e.status === "paused" ? "Away" : "● Online"}</span></button>`;
+    return `<button class="office-person ${roaming ? "is-working" : ""} ${e.status === "paused" ? "is-away" : ""}" style="--x:${x}%;--y:${y}%;--delay:${(i * .7) % 4}s" data-office-employee="${e.id}" data-home-x="${spot.x}" data-home-y="${spot.y}" title="${esc(e.name)} — ${action}"><span class="person-sprite ${walking ? "is-walking" : ""}" data-dir="${dir}" style="--row:${OFFICE_DIRS[dir]};background-image:url(/sprites/office-${officeSpriteFor(e)}.png)" role="img" aria-label="${esc(e.name)}"></span><span class="person-label">${esc(e.name)}</span><span class="person-state">${roaming ? "● Working" : e.status === "paused" ? "Away" : "● Online"}</span></button>`;
   }).join("");
   const desk = `<div class="desk desk-one"><span class="monitor"></span><span class="keyboard"></span><span class="chair"></span></div>`;
   const desk2 = desk.replace("desk-one", "desk-two");
@@ -706,6 +714,22 @@ async function boot() {
     } catch (_) { if (authToken && !S.reconnecting) { S.reconnecting = true; updateStatusPill(); } /* retry next tick */ }
   }, 20000);
 }
+
+// Working employees wander around their station; sprite faces the direction of travel and plays the walk cycle.
+setInterval(() => {
+  if (currentPage !== "office" || document.hidden) return;
+  $$(".office-person.is-working").forEach(el => {
+    const id = el.dataset.officeEmployee, sprite = el.querySelector(".person-sprite");
+    if (!sprite || Math.random() < .35) return;
+    const hx = +el.dataset.homeX, hy = +el.dataset.homeY, cur = officeMotion[id] || { x: parseFloat(el.style.getPropertyValue("--x")), y: parseFloat(el.style.getPropertyValue("--y")) };
+    const nx = Math.round((hx + (Math.random() * 2 - 1) * 4) * 10) / 10, ny = Math.round((hy + (Math.random() * 2 - 1) * 4) * 10) / 10;
+    const dx = nx - cur.x, dy = (ny - cur.y) * 1.6, dir = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? "left" : "right") : (dy < 0 ? "up" : "down");
+    officeMotion[id] = { x: nx, y: ny, dir, walking: true };
+    el.style.setProperty("--x", nx + "%"); el.style.setProperty("--y", ny + "%");
+    sprite.dataset.dir = dir; sprite.style.setProperty("--row", OFFICE_DIRS[dir]); sprite.classList.add("is-walking");
+    setTimeout(() => { if (officeMotion[id]) officeMotion[id].walking = false; sprite.classList.remove("is-walking"); }, 2800);
+  });
+}, 3600);
 
 boot();
 
