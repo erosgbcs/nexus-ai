@@ -1,4 +1,4 @@
-# NEXUS AI — Vercel-ready AI Workforce Dashboard
+# NEXUS AI — Workforce OS
 
 A responsive company-style AI orchestration dashboard with a Node.js/Express API. The frontend remains plain HTML, CSS and JavaScript. The API runs as a Vercel Serverless Function and can persist data in Neon PostgreSQL.
 
@@ -48,19 +48,37 @@ Open `http://localhost:3000`.
 
 For local development without `DATABASE_URL`, the API uses `server/data/db.json`. On Vercel, `DATABASE_URL` is required because serverless filesystems are not durable storage.
 
+## What works
+
+- **Dashboard, Analytics, Activity** are computed from real data; every action is written to the activity feed.
+- **Employees**: create, edit, delete, pause/activate, filter and search.
+- **Tasks**: create with project/assignee/priority, advance status, complete, delete, filter and search.
+- **Projects**: create/delete; progress is calculated from each project's tasks.
+- **Approvals**: approve/reject (logged) and submit new requests.
+- **Workflow builder**: add, edit, reorder and remove nodes, save, and **run** (creates one task per step for the named employee).
+- **Command Center**: Maya routes your instruction to the best-fit available employee and creates the task. Set `OPENAI_API_KEY` to get real model replies; without it a built-in planner is used.
+- **Settings**: toggles persist; notification bell and account menu work.
+- **Offline demo mode**: if the API is unreachable, the UI keeps working using browser storage and shows a status badge.
+
 ## API endpoints
 
-- `GET /api/health`
-- `GET /api/overview`
-- `GET`, `POST`, `PATCH /:id`, and `DELETE /:id` for `/api/employees`, `/api/tasks`, and `/api/approvals`
-- `GET /api/activity` and `POST /api/activity`
-- `POST /api/chat` (returns a clear not-configured response; it does not execute an AI agent)
+- `GET /api/health`, `GET /api/overview`, `GET /api/bootstrap`
+- `GET`, `POST`, `PATCH /:id`, `DELETE /:id` for `/api/employees`, `/api/tasks`, `/api/approvals`, `/api/projects` (inputs are validated and whitelisted)
+- `POST /api/approvals/:id/decision` with `{ "decision": "approved" | "rejected" }`
+- `GET`/`PUT /api/workflow`, `POST /api/workflow/run`
+- `GET`/`PATCH /api/settings`
+- `GET /api/activity`, `POST /api/activity`
+- `GET`/`POST /api/chat`
+- `POST /api/reset` restores the starter data
 
-## Important prototype limitations
+## Branding
 
-- The existing dashboard interactions still primarily use browser `localStorage`; this upgrade makes the API deployable but does not yet migrate every UI action to API calls.
-- The chat endpoint is a placeholder. No autonomous AI employees, computer-use actions, or external tools are executed.
-- Add authentication, authorization, rate limiting, input validation and audit logging before exposing write endpoints to the public internet.
+`logo.svg` (full logo), `logo-mark.svg` / `favicon.svg` (mark), `og-image.svg` (social preview) and `manifest.webmanifest` are included; colors live in the `:root` variables at the top of `styles.css`.
+
+## Production notes
+
+- There is no login yet. Add authentication, rate limiting and audit logging before exposing write endpoints (including `/api/reset`) to the public internet.
+- Chat only plans and creates tasks; no autonomous actions or external tools are executed.
 - The JSON file is for local development only. Vercel uses Neon PostgreSQL when `DATABASE_URL` is configured.
 
 ## Project structure
@@ -73,10 +91,12 @@ server/
   src/app.js         # Shared Express application
   src/index.js       # Local development server
   src/routes.js      # REST API routes
+  src/ai.js          # Maya: OpenAI-compatible replies + built-in planner
   src/store.js       # Neon PostgreSQL / local JSON persistence
 index.html
 styles.css
 app.js
+logo.svg · logo-mark.svg · favicon.svg · og-image.svg · manifest.webmanifest
 vercel.json
 package.json
 ```

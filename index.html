@@ -4,17 +4,27 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#0b1020">
-  <title>NEXUS AI — Workforce Orchestration</title>
+  <title>NEXUS AI — Workforce OS</title>
+  <meta name="description" content="NEXUS AI is a workforce operating system for orchestrating AI employees, projects, workflows and approvals.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="NEXUS AI — Workforce OS">
+  <meta property="og:description" content="Orchestrate your AI workforce: employees, projects, workflows and approvals.">
+  <meta property="og:image" content="/og-image.svg">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="apple-touch-icon" href="/favicon.svg">
+  <link rel="manifest" href="/manifest.webmanifest">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+  <div class="splash" id="splash"><div class="splash-mark"><svg viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><g stroke="#fff" stroke-width="2.4" stroke-linecap="round" opacity=".85"><path d="M24 24 12 12M24 24l12-12M24 24 12 36M24 24l12 12"/></g><circle cx="24" cy="24" r="6.5" fill="#fff"/><g fill="#fff"><circle cx="12" cy="12" r="3.6"/><circle cx="36" cy="12" r="3.6"/><circle cx="12" cy="36" r="3.6"/><circle cx="36" cy="36" r="3.6"/></g></svg></div><b>NEXUS <span>AI</span></b><small>WORKFORCE OS</small></div>
   <div class="app-shell">
     <aside class="sidebar" id="sidebar">
-      <div class="brand"><div class="brand-mark"><i data-lucide="network"></i></div><div><b>NEXUS <span>AI</span></b><small>WORKFORCE OS</small></div></div>
-      <div class="workspace-switch"><div class="workspace-icon">N</div><div><b>Nexus Workspace</b><small>Free workspace</small></div><i data-lucide="chevrons-up-down"></i></div>
+      <div class="brand"><div class="brand-mark"><svg viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><g stroke="#fff" stroke-width="2.4" stroke-linecap="round" opacity=".85"><path d="M24 24 12 12M24 24l12-12M24 24 12 36M24 24l12 12"/></g><circle cx="24" cy="24" r="6.5" fill="#fff"/><g fill="#fff"><circle cx="12" cy="12" r="3.6"/><circle cx="36" cy="12" r="3.6"/><circle cx="12" cy="36" r="3.6"/><circle cx="36" cy="36" r="3.6"/></g></svg></div><div><b>NEXUS <span>AI</span></b><small>WORKFORCE OS</small></div></div>
+      <div class="workspace-switch"><div class="workspace-icon">N</div><div><b>Nexus Workspace</b><small>Workforce OS</small></div><i data-lucide="chevrons-up-down"></i></div>
       <nav class="nav">
         <p class="nav-label">WORKSPACE</p>
         <button class="nav-link active" data-page="dashboard"><i data-lucide="layout-dashboard"></i>Dashboard</button>
@@ -34,14 +44,14 @@
       </nav>
       <div class="sidebar-bottom">
         <div class="usage-card"><div class="usage-head"><span>AI usage</span><b>68%</b></div><div class="progress"><span style="width:68%"></span></div><small>6,820 / 10,000 credits</small></div>
-        <div class="profile"><div class="avatar purple">CEO</div><div><b>Company Owner</b><small>Administrator</small></div><button class="icon-btn"><i data-lucide="more-horizontal"></i></button></div>
+        <div class="profile"><div class="avatar purple">CEO</div><div><b>Company Owner</b><small>Administrator</small></div><button class="icon-btn" data-profile-more title="Account menu" aria-label="Account menu"><i data-lucide="more-horizontal"></i></button></div>
       </div>
     </aside>
     <main class="main">
       <header class="topbar">
         <button class="icon-btn mobile-menu" id="menuBtn"><i data-lucide="menu"></i></button>
         <div class="breadcrumb"><span>Workspace</span><i data-lucide="chevron-right"></i><b id="crumb">Dashboard</b></div>
-        <div class="top-actions"><div class="system-status"><span class="live-dot"></span> All systems operational</div><button class="icon-btn" title="Notifications"><i data-lucide="bell"></i><em></em></button><div class="avatar purple small-avatar">CEO</div></div>
+        <div class="top-actions"><div class="system-status" id="systemStatus"><span class="live-dot"></span> Connecting…</div><button class="icon-btn" data-bell title="Notifications" aria-label="Notifications"><i data-lucide="bell"></i><em id="bellDot"></em></button><div class="avatar purple small-avatar">CEO</div></div>
       </header>
       <div class="content" id="pageContent"></div>
     </main>
@@ -54,14 +64,14 @@
         <input type="hidden" id="employeeId">
         <label>Employee name<input id="employeeName" required placeholder="e.g. Alex"></label>
         <label>Job title<input id="employeeRole" required placeholder="e.g. Senior Developer"></label>
-        <div class="form-row"><label>Department<select id="employeeDepartment"><option>Development</option><option>Design</option><option>Research</option><option>Quality Assurance</option><option>Marketing</option><option>Operations</option></select></label><label>AI model<select id="employeeModel"><option>GPT-4.1</option><option>GPT-4.1 mini</option><option>GPT-6 (provider dependent)</option><option>Custom provider</option></select></label></div>
+        <div class="form-row"><label>Department<select id="employeeDepartment"><option>Development</option><option>Design</option><option>Research</option><option>Quality Assurance</option><option>Marketing</option><option>Operations</option></select></label><label>AI model<select id="employeeModel"><option>GPT-4.1</option><option>GPT-4.1 mini</option><option>Custom provider</option></select></label></div>
         <label>Employee instructions<textarea id="employeeInstructions" rows="3" placeholder="Describe this employee's responsibilities..."></textarea></label>
-        <div class="modal-actions"><button type="button" class="btn secondary" id="cancelModal">Cancel</button><button class="btn primary" type="submit">Save employee</button></div>
+        <div class="modal-actions"><button type="button" class="btn danger-outline" id="deleteEmployee" style="display:none;margin-right:auto">Delete</button><button type="button" class="btn secondary" id="cancelModal">Cancel</button><button class="btn primary" type="submit">Save employee</button></div>
       </form>
     </section>
   </div>
   <div class="toast" id="toast"><i data-lucide="check-circle-2"></i><span>Saved successfully</span></div>
-  <script src="https://unpkg.com/lucide@latest"></script>
+  <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

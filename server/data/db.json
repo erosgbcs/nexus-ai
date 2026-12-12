@@ -1,0 +1,250 @@
+{
+  "employees": [
+    {
+      "id": 1,
+      "name": "Maya",
+      "role": "Chief AI Officer",
+      "department": "Operations",
+      "model": "GPT-4.1",
+      "status": "online",
+      "instructions": "Coordinates the AI workforce and delegates work.",
+      "tasks": 24
+    },
+    {
+      "id": 2,
+      "name": "Alex",
+      "role": "Senior Developer",
+      "department": "Development",
+      "model": "GPT-4.1",
+      "status": "working",
+      "instructions": "Builds and maintains application code.",
+      "tasks": 38
+    },
+    {
+      "id": 3,
+      "name": "Sofia",
+      "role": "UI/UX Designer",
+      "department": "Design",
+      "model": "GPT-4.1",
+      "status": "online",
+      "instructions": "Creates accessible, polished interfaces.",
+      "tasks": 21
+    },
+    {
+      "id": 4,
+      "name": "Noah",
+      "role": "QA Engineer",
+      "department": "Quality Assurance",
+      "model": "GPT-4.1 mini",
+      "status": "idle",
+      "instructions": "Tests features and reports defects.",
+      "tasks": 17
+    },
+    {
+      "id": 5,
+      "name": "Ethan",
+      "role": "Research Analyst",
+      "department": "Research",
+      "model": "GPT-4.1",
+      "status": "working",
+      "instructions": "Researches topics and synthesizes findings.",
+      "tasks": 15
+    },
+    {
+      "id": 6,
+      "name": "Ava",
+      "role": "Marketing Specialist",
+      "department": "Marketing",
+      "model": "GPT-4.1 mini",
+      "status": "online",
+      "instructions": "Plans campaigns and creates marketing content.",
+      "tasks": 12
+    },
+    {
+      "id": 7,
+      "name": "Liam",
+      "role": "Database Engineer",
+      "department": "Development",
+      "model": "GPT-4.1",
+      "status": "idle",
+      "instructions": "Designs data models and database operations.",
+      "tasks": 19
+    },
+    {
+      "id": 8,
+      "name": "Zoe",
+      "role": "Documentation Writer",
+      "department": "Operations",
+      "model": "GPT-4.1 mini",
+      "status": "online",
+      "instructions": "Writes product and technical documentation.",
+      "tasks": 9
+    }
+  ],
+  "tasks": [
+    {
+      "id": 1,
+      "title": "Implement portfolio homepage",
+      "project": "Company website",
+      "assignee": "Alex",
+      "status": "in-progress",
+      "priority": "High"
+    },
+    {
+      "id": 2,
+      "title": "Review responsive layouts",
+      "project": "Company website",
+      "assignee": "Sofia",
+      "status": "pending",
+      "priority": "Medium"
+    },
+    {
+      "id": 3,
+      "title": "Run authentication test suite",
+      "project": "Internal tools",
+      "assignee": "Noah",
+      "status": "pending",
+      "priority": "High"
+    },
+    {
+      "id": 4,
+      "title": "Research competitor features",
+      "project": "Market research",
+      "assignee": "Ethan",
+      "status": "completed",
+      "priority": "Low"
+    },
+    {
+      "id": 5,
+      "title": "Prepare product launch copy",
+      "project": "Product launch",
+      "assignee": "Ava",
+      "status": "in-progress",
+      "priority": "Medium"
+    }
+  ],
+  "approvals": [
+    {
+      "id": 1,
+      "title": "Approve homepage design",
+      "detail": "Sofia submitted the first design concept.",
+      "owner": "Sofia",
+      "type": "Design review"
+    },
+    {
+      "id": 2,
+      "title": "Authorize dependency update",
+      "detail": "Alex requests approval for project dependencies.",
+      "owner": "Alex",
+      "type": "Code change"
+    },
+    {
+      "id": 3,
+      "title": "Review research report",
+      "detail": "Ethan completed the competitor analysis.",
+      "owner": "Ethan",
+      "type": "Deliverable"
+    }
+  ],
+  "activity": [
+    {
+      "id": 1,
+      "icon": "check",
+      "title": "Alex completed a development task",
+      "detail": "Portfolio homepage implementation",
+      "createdAt": "2026-12-11T01:00:00.000Z"
+    },
+    {
+      "id": 2,
+      "icon": "clock",
+      "title": "QA review is awaiting approval",
+      "detail": "Website testing report",
+      "createdAt": "2026-12-11T00:40:00.000Z"
+    },
+    {
+      "id": 3,
+      "icon": "play",
+      "title": "Ethan started a research task",
+      "detail": "Competitor feature analysis",
+      "createdAt": "2026-12-10T23:50:00.000Z"
+    },
+    {
+      "id": 4,
+      "icon": "users",
+      "title": "Maya assigned a new task",
+      "detail": "Design review workflow",
+      "createdAt": "2026-12-10T23:00:00.000Z"
+    }
+  ],
+  "projects": [
+    {
+      "id": 1,
+      "name": "Company website",
+      "description": "Public-facing company portfolio and services.",
+      "progress": 72,
+      "color": "purple"
+    },
+    {
+      "id": 2,
+      "name": "Internal tools",
+      "description": "Improve internal operations and workflows.",
+      "progress": 45,
+      "color": "blue"
+    },
+    {
+      "id": 3,
+      "name": "Product launch",
+      "description": "Prepare launch assets and campaign materials.",
+      "progress": 28,
+      "color": "green"
+    }
+  ],
+  "workflow": {
+    "name": "Website delivery workflow",
+    "nodes": [
+      {
+        "id": 1,
+        "type": "start",
+        "title": "CEO request",
+        "detail": "Project brief received"
+      },
+      {
+        "id": 2,
+        "type": "step",
+        "title": "Maya \u00b7 Project Manager",
+        "detail": "Plan and delegate tasks"
+      },
+      {
+        "id": 3,
+        "type": "step",
+        "title": "Sofia \u00b7 Designer",
+        "detail": "Create UI concept"
+      },
+      {
+        "id": 4,
+        "type": "step",
+        "title": "Alex \u00b7 Developer",
+        "detail": "Build application"
+      },
+      {
+        "id": 5,
+        "type": "step",
+        "title": "Noah \u00b7 QA Engineer",
+        "detail": "Validate deliverables"
+      },
+      {
+        "id": 6,
+        "type": "end",
+        "title": "CEO approval",
+        "detail": "Review final output"
+      }
+    ]
+  },
+  "settings": {
+    "autoAssign": true,
+    "requireApproval": true,
+    "notifications": true,
+    "parallel": true
+  },
+  "chat": []
+}

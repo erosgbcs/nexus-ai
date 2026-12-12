@@ -1,13 +1,13 @@
 {
   "name": "nexus-ai-workforce",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
-  "description": "NEXUS AI workforce dashboard with Vercel serverless API and Neon PostgreSQL persistence",
+  "description": "NEXUS AI \u2014 Workforce OS: AI workforce dashboard with Vercel serverless API and Neon PostgreSQL persistence",
   "main": "server/src/index.js",
   "scripts": {
     "start": "node server/src/index.js",
     "dev": "node --watch server/src/index.js",
-    "check": "node --check server/src/index.js && node --check server/src/store.js && node --check server/src/routes.js",
+    "check": "node --check server/src/index.js && node --check server/src/store.js && node --check server/src/routes.js && node --check server/src/ai.js && node --check app.js",
     "vercel-build": "npm run check"
   },
   "engines": {

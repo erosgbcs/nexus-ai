@@ -1,0 +1,23 @@
+**Production checklist**
+
+
+1. Run it for real: `npm install`, local test, Vercel preview with a real Neon database, plus automated API and end-to-end tests in CI.
+2. Add authentication (login, an auth check on every `/api` route, roles).
+3. Remove or protect `/api/reset`.
+4. Add rate limiting, especially on `/api/chat`, and keep the AI timeout safely under the Vercel `maxDuration`.
+5. Replace the single JSON blob with real database tables (employees, tasks, approvals, projects) scoped to a user or workspace, with migrations and backups.
+6. Re-enable `helmet`'s content security policy, restrict CORS to your own domain, and self-host the icon library instead of loading it from unpkg.
+
+*Should fix soon*
+7. Replace hardcoded UI values: "AI usage 68%", the "Company Owner" profile, employee task counts and the starter approvals.
+8. Make the AI employees actually execute tasks (a worker or queue that runs tasks through the model and saves the results). This is the biggest remaining piece of work.
+9. Fix offline mode so changes made offline are synced on reconnect, or remove it in production.
+10. Add error tracking (e.g. Sentry), structured logs, a health check that also tests the database, and an audit log.
+11. Link tasks to real employee and project records so renames or deletes don't leave orphaned data.
+
+*Polish*
+12. Accessibility: focus trapping and ARIA labels in dialogs, and a colour-contrast check.
+13. Split `app.js` into modules or move to a framework.
+14. Add privacy policy and terms pages, since chat messages go to a third-party AI provider.
+15. replace theme colors
+Want me to start on items 2 and 3 (login plus protecting `/api/reset`) and item 4 (rate limiting)?
