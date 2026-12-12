@@ -57,10 +57,10 @@
 
 /* ===== Branding & new components ===== */
 .brand-mark svg{width:24px;height:24px}
-.splash{position:fixed;inset:0;background:var(--bg);z-index:200;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;transition:opacity .35s}
+.splash{position:fixed;inset:0;background:var(--bg);z-index:200;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;text-align:center;transition:opacity .35s}
 .splash.hide{opacity:0;pointer-events:none}
-.splash-mark{width:64px;height:64px;border-radius:18px;background:#050b1b;border:1px solid #123d70;display:grid;place-items:center;box-shadow:0 0 28px #087bdf55;animation:splashPulse 1.4s ease-in-out infinite;margin-bottom:10px}
-.splash-mark img{width:54px;height:54px;object-fit:cover;border-radius:14px}
+.splash-mark{width:84px;height:84px;display:grid;place-items:center;animation:splashPulse 1.4s ease-in-out infinite;margin:0 auto 10px;background:transparent;border:0;box-shadow:none}
+.splash-mark img{display:block;width:84px;height:84px;object-fit:contain;border:0;border-radius:0;margin:0 auto}
 .splash b{font:700 24px "Space Grotesk",sans-serif;letter-spacing:1.5px}.splash b span{color:#08cbe9}
 .splash small{color:#7785a2;font-size:10px;letter-spacing:4px}
 @keyframes splashPulse{50%{transform:scale(1.07)}}

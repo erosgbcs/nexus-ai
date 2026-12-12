@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="theme-color" content="#0b1020">
+  <meta name="theme-color" content="#050b1b">
   <title>NEXUS AI — Workforce OS</title>
   <meta name="description" content="NEXUS AI is a workforce operating system for orchestrating AI employees, projects, workflows and approvals.">
   <meta property="og:type" content="website">
@@ -13,14 +13,17 @@
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
-  <link rel="manifest" href="/manifest.webmanifest">\n  <meta name="mobile-web-app-capable" content="yes">\n  <meta name="apple-mobile-web-app-capable" content="yes">\n  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <div class="splash" id="splash"><div class="splash-mark"><img src="/logo-mark.png" alt="" width="40" height="40"></div><b>NEXUS <span>AI</span></b><small>WORKFORCE OS</small></div>
+  <div class="splash" id="splash"><div class="splash-mark"><img src="/logo-mark.png" alt="NEXUS AI logo" width="84" height="84"></div><b>NEXUS <span>AI</span></b><small>WORKFORCE OS</small></div>
   <div class="app-shell">
     <aside class="sidebar" id="sidebar">
       <div class="brand"><div class="brand-mark"><img src="/logo-mark.png" alt="" width="40" height="40"></div><div><b>NEXUS <span>AI</span></b><small>WORKFORCE OS</small></div></div>
@@ -73,6 +76,13 @@
   </div>
   <div class="toast" id="toast"><i data-lucide="check-circle-2"></i><span>Saved successfully</span></div>
   <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
-  <script src="app.js"></script>\n  <script>if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));</script>
+  <script src="app.js"></script>
+  <script>
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("/sw.js").catch(() => {});
+      });
+    }
+  </script>
 </body>
 </html>
