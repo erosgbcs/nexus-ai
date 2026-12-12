@@ -1,0 +1,3 @@
+Also delete this old file from your GitHub repository:
+  api/[...path].js
+(It is replaced by api/index.js)

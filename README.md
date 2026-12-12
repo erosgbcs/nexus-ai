@@ -20,7 +20,7 @@ The backend automatically creates its `nexus_store` table and seeds it with the 
 4. Use the default settings. No frontend build command or output directory is required; `index.html`, CSS and JS are served as static assets.
 5. Before deploying, add this environment variable in **Project Settings → Environment Variables**:
    - `DATABASE_URL` = your Neon pooled PostgreSQL connection string
-6. Deploy. Vercel detects `api/[...path].js` as a serverless API function.
+6. Deploy. Vercel serves the API from `api/index.js`; `vercel.json` rewrites every `/api/*` path to it.
 
 ### 3. Verify deployment
 
@@ -85,7 +85,7 @@ For local development without `DATABASE_URL`, the API uses `server/data/db.json`
 
 ```text
 api/
-  [...path].js       # Vercel serverless API entry point
+  index.js           # Vercel serverless API entry point (all /api/* routes)
 server/
   data/db.json       # Local development seed/store
   src/app.js         # Shared Express application

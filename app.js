@@ -130,7 +130,10 @@ async function deleteRecord(col, id, label) {
   if (!item) return;
   if (S.online) {
     try { await api(`/${col}/${id}`, { method: "DELETE" }); S[col] = S[col].filter(x => x.id != id); await refreshActivity(); persist(); return; }
-    catch (e) { goOffline(e); }
+    catch (e) {
+      if (e.status === 404) { S[col] = S[col].filter(x => x.id != id); persist(); return; } // already gone on the server
+      goOffline(e);
+    }
   }
   S[col] = S[col].filter(x => x.id != id);
   if (label) localActivity("trash-2", label(item));
