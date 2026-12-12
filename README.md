@@ -58,11 +58,12 @@ For local development without `DATABASE_URL`, the API uses `server/data/db.json`
 - **Workflow builder**: add, edit, reorder and remove nodes, save, and **run** (creates one task per step for the named employee).
 - **Command Center**: Maya routes your instruction to the best-fit available employee and creates the task. Set `OPENAI_API_KEY` to get real model replies; without it a built-in planner is used.
 - **Settings**: toggles persist; notification bell and account menu work.
-- **Offline demo mode**: if the API is unreachable, the UI keeps working using browser storage and shows a status badge.
+- **Connection loss**: if the API can't be reached, changes are *not* saved locally. The UI shows an error and a "Reconnecting…" badge so nothing looks saved when it isn't. Only UI preferences (selected AI provider/model) are kept in the browser.
 
 ## API endpoints
 
-- `GET /api/health`, `GET /api/overview`, `GET /api/bootstrap`
+- `GET /api/health` (public; also checks the database), `GET /api/overview`, `GET /api/bootstrap`
+- `GET /api/admin/audit` (administrator) returns the latest security events
 - `GET`, `POST`, `PATCH /:id`, `DELETE /:id` for `/api/employees`, `/api/tasks`, `/api/approvals`, `/api/projects` (inputs are validated and whitelisted)
 - `POST /api/tasks/:id/run` executes a task with the assigned employee profile and persists the generated deliverable, timestamps and execution state
 - `POST /api/approvals/:id/decision` with `{ "decision": "approved" | "rejected" }`
@@ -70,7 +71,7 @@ For local development without `DATABASE_URL`, the API uses `server/data/db.json`
 - `GET`/`PATCH /api/settings`
 - `GET /api/activity`, `POST /api/activity`
 - `GET`/`POST /api/chat`
-- `POST /api/reset` restores the starter data
+- `POST /api/reset` restores the starter data. Administrator only, audited, and disabled when `NODE_ENV=production` unless `ALLOW_RESET=true`
 
 ## Branding
 
@@ -78,7 +79,12 @@ For local development without `DATABASE_URL`, the API uses `server/data/db.json`
 
 ## Production notes
 
-- There is no login yet. Add authentication, rate limiting and audit logging before exposing write endpoints (including `/api/reset`) to the public internet.
+- Authentication, an administrator-only `/api/reset`, per-IP / per-user rate limiting (login: 10 tries per 15 min per email, AI calls: 20 per minute per user, whole API: 240 per minute per IP), an audit log, signed-out token revocation, a strict Content-Security-Policy, same-origin-only CORS by default and structured JSON request logs are built in.
+- Rate limits are counted in memory per serverless instance. They stop brute force and runaway AI spend, but they are not a global quota. Add Vercel Firewall rate limiting or a shared store such as Upstash Redis for hard guarantees.
+- On Postgres every write uses optimistic concurrency (a `version` column, added automatically), so two instances can't silently overwrite each other. Data is still stored as one JSON document; moving to per-entity tables is a separate migration.
+- Run `npm test` for the automated tests (store, concurrency, rate limiter). `npm run check` is a syntax check.
+- The icon library still loads from unpkg (pinned version). To self-host it: `npm i lucide`, copy `node_modules/lucide/dist/umd/lucide.min.js` into the project, point `index.html` at it, and remove `https://unpkg.com` from the CSP in `vercel.json` and `server/src/app.js`.
+- `privacy.html` and `terms.html` are plain-language starting points. Have them reviewed for your jurisdiction and organization.
 - Task execution uses the configured OpenAI-compatible model to generate and persist deliverables. It does not perform external actions (such as editing repositories, sending email, or browsing) because no external tools are connected. Configure `OPENAI_API_KEY` to enable execution; without it, task runs return a clear configuration error.
 - The JSON file is for local development only. Vercel uses Neon PostgreSQL when `DATABASE_URL` is configured.
 
@@ -93,10 +99,13 @@ server/
   src/index.js       # Local development server
   src/routes.js      # REST API routes
   src/ai.js          # Maya: OpenAI-compatible replies + built-in planner
-  src/store.js       # Neon PostgreSQL / local JSON persistence
+  src/store.js       # Neon PostgreSQL / local JSON persistence (optimistic concurrency)
+  src/ratelimit.js   # In-memory rate limiter
+test/                # node --test suites (npm test)
 index.html
 styles.css
 app.js
+privacy.html · terms.html · legal.css
 logo.svg · logo-mark.svg · favicon.svg · og-image.svg · manifest.webmanifest
 vercel.json
 package.json

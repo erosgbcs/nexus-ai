@@ -31,7 +31,7 @@
       <nav class="nav">
         <p class="nav-label">WORKSPACE</p>
         <button class="nav-link active" data-page="dashboard"><i data-lucide="layout-dashboard"></i>Dashboard</button>
-        <button class="nav-link" data-page="employees"><i data-lucide="users"></i>Employees <span class="nav-count" id="employeeNavCount">8</span></button>
+        <button class="nav-link" data-page="employees"><i data-lucide="users"></i>Employees <span class="nav-count" id="employeeNavCount">0</span></button>
         <button class="nav-link" data-page="office"><i data-lucide="building"></i>Virtual office <span class="new-pill">LIVE</span></button>
         <button class="nav-link" data-page="departments"><i data-lucide="building-2"></i>Departments</button>
         <button class="nav-link" data-page="projects"><i data-lucide="folder-kanban"></i>Projects</button>
@@ -42,20 +42,21 @@
         <button class="nav-link" data-page="command"><i data-lucide="bot"></i>Command center</button>
         <button class="nav-link" data-page="activity"><i data-lucide="activity"></i>Live activity</button>
         <p class="nav-label">MANAGEMENT</p>
-        <button class="nav-link" data-page="approvals"><i data-lucide="shield-check"></i>Approvals <span class="nav-count warning" id="approvalNavCount">3</span></button>
+        <button class="nav-link" data-page="approvals"><i data-lucide="shield-check"></i>Approvals <span class="nav-count warning" id="approvalNavCount">0</span></button>
         <button class="nav-link" data-page="analytics"><i data-lucide="chart-no-axes-combined"></i>Analytics</button>
         <button class="nav-link" data-page="settings"><i data-lucide="settings"></i>Settings</button>
       </nav>
       <div class="sidebar-bottom">
+        <div class="sidebar-legal"><a href="/privacy.html">Privacy</a> · <a href="/terms.html">Terms</a></div>
         <div class="usage-card"><div class="usage-head"><span>Task completion</span><b id="sidebarPct">0%</b></div><div class="progress"><span id="sidebarBar" style="width:0%"></span></div><small id="sidebarCount">0 of 0 tasks completed</small></div>
-        <div class="profile"><div class="avatar purple">GU</div><div><b>Guest session</b><small>Sign-in not enabled</small></div><button class="icon-btn" data-profile-more title="Account menu" aria-label="Account menu"><i data-lucide="more-horizontal"></i></button></div>
+        <div class="profile"><div class="avatar purple" id="profileAvatar" aria-hidden="true">··</div><div><b id="profileName">Loading…</b><small id="profileRole">&nbsp;</small></div><button class="icon-btn" data-profile-more title="Account menu" aria-label="Account menu" aria-haspopup="true"><i data-lucide="more-horizontal"></i></button></div>
       </div>
     </aside>
     <main class="main">
       <header class="topbar">
-        <button class="icon-btn mobile-menu" id="menuBtn"><i data-lucide="menu"></i></button>
+        <button class="icon-btn mobile-menu" id="menuBtn" aria-label="Open navigation menu"><i data-lucide="menu"></i></button>
         <div class="breadcrumb"><span>Workspace</span><i data-lucide="chevron-right"></i><b id="crumb">Dashboard</b></div>
-        <div class="top-actions"><div class="system-status" id="systemStatus"><span class="live-dot"></span> Connecting…</div><button class="icon-btn" data-bell title="Notifications" aria-label="Notifications"><i data-lucide="bell"></i><em id="bellDot"></em></button><div class="avatar purple small-avatar" title="Guest session">GU</div></div>
+        <div class="top-actions"><div class="system-status" id="systemStatus"><span class="live-dot"></span> Connecting…</div><button class="icon-btn" data-bell title="Notifications" aria-label="Notifications"><i data-lucide="bell"></i><em id="bellDot"></em></button><div class="avatar purple small-avatar" id="topAvatar" aria-hidden="true">··</div></div>
       </header>
       <div class="content" id="pageContent"></div>
     </main>
@@ -63,7 +64,7 @@
 
   <div class="modal-backdrop" id="modalBackdrop">
     <section class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
-      <div class="modal-head"><div><h2 id="modalTitle">Create employee</h2><p id="modalSubtitle">Add a new AI employee to your company.</p></div><button class="icon-btn" id="closeModal"><i data-lucide="x"></i></button></div>
+      <div class="modal-head"><div><h2 id="modalTitle">Create employee</h2><p id="modalSubtitle">Add a new AI employee to your company.</p></div><button class="icon-btn" id="closeModal" type="button" aria-label="Close dialog"><i data-lucide="x"></i></button></div>
       <form id="employeeForm">
         <input type="hidden" id="employeeId">
         <label>Employee name<input id="employeeName" required placeholder="e.g. Alex"></label>
@@ -74,15 +75,8 @@
       </form>
     </section>
   </div>
-  <div class="toast" id="toast"><i data-lucide="check-circle-2"></i><span>Saved successfully</span></div>
+  <div class="toast" id="toast" role="status" aria-live="polite"><i data-lucide="check-circle-2"></i><span>Saved successfully</span></div>
   <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
   <script src="app.js"></script>
-  <script>
-    if ("serviceWorker" in navigator) {
-      window.addEventListener("load", () => {
-        navigator.serviceWorker.register("/sw.js").catch(() => {});
-      });
-    }
-  </script>
 </body>
 </html>

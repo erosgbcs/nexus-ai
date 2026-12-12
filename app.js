@@ -65,7 +65,8 @@ const seedState = () => ({
 });
 
 /* ---------- State & persistence ---------- */
-const STORE_KEY = "nexusState.v2";
+const STORE_KEY = "nexusPrefs.v1"; // only non-sensitive UI preferences are kept in the browser
+try { localStorage.removeItem("nexusState.v2"); } catch (_) { /* older cached workspace data */ }
 let S = seedState();
 S.online = false;
 S.provider = "built-in";
@@ -81,27 +82,41 @@ let wfDraft = null;
 S.agentRuns = []; S.artifacts = [];
 
 function persist() {
-  try { const { online, provider, aiProviders, ...data } = S; localStorage.setItem(STORE_KEY, JSON.stringify(data)); } catch (_) { /* storage unavailable */ }
+  try { localStorage.setItem(STORE_KEY, JSON.stringify({ aiSelection: S.aiSelection })); } catch (_) { /* storage unavailable */ }
 }
 function loadLocal() {
+  S.theme = "dark"; document.documentElement.dataset.theme = "dark";
   try {
-    S.theme = "dark"; document.documentElement.dataset.theme = "dark";
     const raw = JSON.parse(localStorage.getItem(STORE_KEY) || "null");
-    if (raw && typeof raw === "object") Object.assign(S, seedState(), raw);
+    if (raw?.aiSelection?.provider) S.aiSelection = raw.aiSelection;
   } catch (_) { /* ignore corrupt data */ }
 }
 
 /* ---------- API layer ---------- */
 async function api(path, options = {}) {
-  const res = await fetch(`/api${path}`, { headers: { "Content-Type": "application/json", ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}) }, ...options, body: options.body ? JSON.stringify(options.body) : undefined });
+  let res;
+  try {
+    res = await fetch(`/api${path}`, { headers: { "Content-Type": "application/json", ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}) }, ...options, body: options.body ? JSON.stringify(options.body) : undefined });
+  } catch (_) {
+    throw Object.assign(new Error("Can't reach the server. Your change was not saved. Check your connection and try again."), { status: 0 });
+  }
   if (res.status === 204) return null;
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) { const err = new Error(data.error || `Request failed (${res.status})`); err.status = res.status; throw err; }
+  if (!res.ok) {
+    if (res.status === 401 && authToken && !path.startsWith("/auth/login")) endSession("Your session has ended. Please sign in again.");
+    const err = new Error(data.error || `Request failed (${res.status})`); err.status = res.status; throw err;
+  }
   return data;
 }
+function endSession(message = "") {
+  try { localStorage.removeItem(AUTH_KEY); } catch (_) { /* ignore */ }
+  authToken = ""; currentUser = null; S.online = false;
+  showLogin(message);
+}
+// Offline demo mode was removed: edits made while disconnected used to be kept only in the browser and
+// silently diverged from the server. Every failure is now reported so nothing looks saved when it is not.
 function goOffline(error) {
-  if (error && error.status && error.status < 500) throw error; // validation errors are real errors
-  if (S.online) { S.online = false; toast("API unreachable — continuing in offline demo mode"); updateStatusPill(); }
+  throw error && error.message ? error : new Error("Can't reach the server. Your change was not saved.");
 }
 const nextId = list => list.reduce((m, x) => Math.max(m, Number(x.id) || 0), 0) + 1;
 function localActivity(ic, title, detail = "") {
@@ -186,14 +201,18 @@ function stat(label, value, foot, ico) {
 }
 function updateStatusPill() {
   const el = $("#systemStatus"); if (!el) return;
+  if (S.reconnecting) { el.innerHTML = `<span class="live-dot offline"></span> Reconnecting…`; return; }
   el.innerHTML = S.online
     ? `<span class="live-dot"></span> API connected · ${S.provider === "openai" ? "AI provider live" : "built-in planner"}`
     : `<span class="live-dot offline"></span> Offline demo mode`;
 }
 
 /* ---------- Generic dialog (replaces prompt/alert) ---------- */
+let lastFocus = null;
+const rememberFocus = () => { if (!$("#dialogBackdrop") && !$("#modalBackdrop.show") && document.activeElement && document.activeElement !== document.body) lastFocus = document.activeElement; };
+const restoreFocus = () => { const el = lastFocus; lastFocus = null; try { if (el && el.isConnected) el.focus(); } catch (_) { /* element gone */ } };
 function dialog({ title, subtitle = "", fields = [], body = "", submit = "Save", onSubmit, danger = false }) {
-  closeDialog();
+  rememberFocus(); closeDialog(false);
   const wrap = document.createElement("div");
   wrap.className = "modal-backdrop show"; wrap.id = "dialogBackdrop";
   const inputs = fields.map(f => {
@@ -202,7 +221,7 @@ function dialog({ title, subtitle = "", fields = [], body = "", submit = "Save",
     if (f.type === "select") return `<label>${esc(f.label)}<select name="${f.name}">${f.options.map(o => `<option value="${esc(o)}" ${o === f.value ? "selected" : ""}>${esc(o)}</option>`).join("")}</select></label>`;
     return `<label>${esc(f.label)}<input name="${f.name}" value="${v}" placeholder="${esc(f.placeholder || "")}" ${f.required ? "required" : ""} autocomplete="off"></label>`;
   }).join("");
-  wrap.innerHTML = `<section class="modal" role="dialog" aria-modal="true"><div class="modal-head"><div><h2>${esc(title)}</h2><p>${esc(subtitle)}</p></div><button class="icon-btn" type="button" data-close-dialog>${icon("x")}</button></div><form>${body}${inputs}<div class="modal-actions"><button type="button" class="btn secondary" data-close-dialog>${onSubmit ? "Cancel" : "Close"}</button>${onSubmit ? `<button class="btn ${danger ? "danger" : "primary"}" type="submit">${esc(submit)}</button>` : ""}</div></form></section>`;
+  wrap.innerHTML = `<section class="modal" role="dialog" aria-modal="true" aria-labelledby="dialogTitle"><div class="modal-head"><div><h2 id="dialogTitle">${esc(title)}</h2><p>${esc(subtitle)}</p></div><button class="icon-btn" type="button" data-close-dialog aria-label="Close dialog">${icon("x")}</button></div><form>${body}${inputs}<div class="modal-actions"><button type="button" class="btn secondary" data-close-dialog>${onSubmit ? "Cancel" : "Close"}</button>${onSubmit ? `<button class="btn ${danger ? "danger" : "primary"}" type="submit">${esc(submit)}</button>` : ""}</div></form></section>`;
   document.body.appendChild(wrap);
   wrap.addEventListener("click", e => { if (e.target === wrap || e.target.closest("[data-close-dialog]")) closeDialog(); });
   wrap.querySelector("form").addEventListener("submit", async e => {
@@ -214,7 +233,7 @@ function dialog({ title, subtitle = "", fields = [], body = "", submit = "Save",
   refreshIcons();
   wrap.querySelector("input,textarea,select")?.focus();
 }
-function closeDialog() { $("#dialogBackdrop")?.remove(); }
+function closeDialog(restore = true) { const el = $("#dialogBackdrop"); if (!el) return; el.remove(); if (restore) restoreFocus(); }
 function confirmBox(title, message, action, label = "Confirm") {
   dialog({ title, subtitle: message, submit: label, danger: true, onSubmit: action });
 }
@@ -222,7 +241,7 @@ function confirmBox(title, message, action, label = "Confirm") {
 /* ---------- Pages ---------- */
 function activityItems(limit = 6) {
   if (!S.activity.length) return `<div class="empty-state">${icon("activity")}<b>No activity yet</b><span>Events appear here as your team works.</span></div>`;
-  const tone = { clock: "background:#382e1d;color:#f2c36d", play: "background:#24254b;color:#a99fff", x: "background:#40262e;color:#f28c95", pause: "background:#40262e;color:#f28c95" };
+  const tone = { clock: "background:#382e1d;color:#f2c36d", play: "background:#1c3555;color:#93c5fd", x: "background:#40262e;color:#f28c95", pause: "background:#40262e;color:#f28c95" };
   return S.activity.slice(0, limit).map(a => `<div class="activity-item"><span class="activity-icon" style="${tone[a.icon] || ""}">${icon(a.icon || "activity")}</span><div><b>${esc(a.title)}</b><small>${esc(a.detail || "")}</small></div><span class="activity-time">${timeAgo(a.createdAt)}</span></div>`).join("");
 }
 function employeeTable(list) {
@@ -242,7 +261,7 @@ function employeeFilterList() {
   return S.employees.filter(e => (empFilter === "all" || (empFilter === "online" ? e.status === "online" : e.status === empFilter)) && (`${e.name} ${e.role} ${e.department}`).toLowerCase().includes(q));
 }
 function employeeCards(list) {
-  return list.map(e => `<article class="employee-card"><div class="employee-card-top">${avatar(e.name)}<div><h3>${esc(e.name)}</h3><p>${esc(e.role)}</p></div><button class="card-more" title="Edit" data-edit="${e.id}">${icon("ellipsis")}</button></div><p class="card-desc">${esc(e.instructions || "AI employee ready to receive assigned tasks.")}</p><div style="display:flex;justify-content:space-between;align-items:center"><span class="muted" style="font-size:9px">${esc(e.department)}</span>${status(e.status)}</div><div class="card-footer"><small>${esc(e.model)} · ${e.tasks} tasks</small><div class="mini-actions"><button title="Edit" data-edit="${e.id}">${icon("pencil")}</button><button title="Pause or activate" data-toggle="${e.id}">${icon(e.status === "paused" ? "play" : "pause")}</button></div></div></article>`).join("") || `<div class="empty-state"><b>No employees found</b><span>Try a different filter or search.</span></div>`;
+  return list.map(e => `<article class="employee-card"><div class="employee-card-top">${avatar(e.name)}<div><h3>${esc(e.name)}</h3><p>${esc(e.role)}</p></div><button class="card-more" title="Edit" data-edit="${e.id}" aria-label="Edit ${esc(e.name)}">${icon("ellipsis")}</button></div><p class="card-desc">${esc(e.instructions || "AI employee ready to receive assigned tasks.")}</p><div style="display:flex;justify-content:space-between;align-items:center"><span class="muted" style="font-size:9px">${esc(e.department)}</span>${status(e.status)}</div><div class="card-footer"><small>${esc(e.model)} · ${e.tasks} tasks</small><div class="mini-actions"><button title="Edit" data-edit="${e.id}" aria-label="Edit ${esc(e.name)}">${icon("pencil")}</button><button title="Pause or activate" data-toggle="${e.id}" aria-label="${e.status === "paused" ? "Activate" : "Pause"} ${esc(e.name)}">${icon(e.status === "paused" ? "play" : "pause")}</button></div></div></article>`).join("") || `<div class="empty-state"><b>No employees found</b><span>Try a different filter or search.</span></div>`;
 }
 function renderEmployees() {
   const chip = (key, label) => `<button class="btn secondary chip ${empFilter === key ? "active" : ""}" data-filter="${key}">${label}</button>`;
@@ -257,7 +276,7 @@ function projectStats(p) {
   return { total: list.length, progress: list.length ? Math.round(done / list.length * 100) : p.progress };
 }
 function renderProjects() {
-  return `${heading("Projects", "Track initiatives, milestones and team progress.", `<button class="btn primary" data-action="new-project">${icon("plus")} New project</button>`)}<div class="project-grid">${S.projects.map(p => { const st = projectStats(p); return `<article class="project-card"><div style="display:flex;justify-content:space-between"><div class="dept-symbol">${icon("folder-kanban", 19)}</div><button class="card-more" title="Delete project" data-del-project="${p.id}">${icon("trash-2", 15)}</button></div><h3>${esc(p.name)}</h3><p>${esc(p.description)}</p><div class="project-progress"><div class="project-meta"><span>Overall progress</span><b>${st.progress}%</b></div><div class="bar" style="margin-top:8px"><span style="width:${st.progress}%"></span></div></div><div class="card-footer"><small>${st.total} tasks</small><span class="status ${st.progress === 100 ? "completed" : "in-progress"}">${st.progress === 100 ? "Completed" : "In progress"}</span></div></article>`; }).join("") || `<div class="empty-state"><b>No projects yet</b><span>Create one to get started.</span></div>`}</div>`;
+  return `${heading("Projects", "Track initiatives, milestones and team progress.", `<button class="btn primary" data-action="new-project">${icon("plus")} New project</button>`)}<div class="project-grid">${S.projects.map(p => { const st = projectStats(p); return `<article class="project-card"><div style="display:flex;justify-content:space-between"><div class="dept-symbol">${icon("folder-kanban", 19)}</div><button class="card-more" title="Delete project" data-del-project="${p.id}" aria-label="Delete project ${esc(p.name)}">${icon("trash-2", 15)}</button></div><h3>${esc(p.name)}</h3><p>${esc(p.description)}</p><div class="project-progress"><div class="project-meta"><span>Overall progress</span><b>${st.progress}%</b></div><div class="bar" style="margin-top:8px"><span style="width:${st.progress}%"></span></div></div><div class="card-footer"><small>${st.total} tasks</small><span class="status ${st.progress === 100 ? "completed" : "in-progress"}">${st.progress === 100 ? "Completed" : "In progress"}</span></div></article>`; }).join("") || `<div class="empty-state"><b>No projects yet</b><span>Create one to get started.</span></div>`}</div>`;
 }
 function taskFilterList() {
   const q = taskQuery.toLowerCase();
@@ -273,7 +292,7 @@ function renderTasks() {
 function renderWorkflow() {
   if (!wfDraft) wfDraft = JSON.parse(JSON.stringify(S.workflow));
   const n = wfDraft.nodes;
-  const nodeHtml = n.map((node, i) => `<div class="flow-node ${i === 0 ? "start" : i === n.length - 1 ? "end" : ""}"><b>${esc(node.title)}</b><small>${esc(node.detail)}</small><div class="node-tools"><button title="Move up" data-node-up="${i}" ${i === 0 ? "disabled" : ""}>${icon("arrow-up", 12)}</button><button title="Move down" data-node-down="${i}" ${i === n.length - 1 ? "disabled" : ""}>${icon("arrow-down", 12)}</button><button title="Edit" data-node-edit="${i}">${icon("pencil", 12)}</button><button title="Remove" data-node-del="${i}" ${n.length <= 2 ? "disabled" : ""}>${icon("x", 12)}</button></div></div>`).join(`<span class="flow-arrow">↓</span>`);
+  const nodeHtml = n.map((node, i) => `<div class="flow-node ${i === 0 ? "start" : i === n.length - 1 ? "end" : ""}"><b>${esc(node.title)}</b><small>${esc(node.detail)}</small><div class="node-tools"><button title="Move up" data-node-up="${i}" aria-label="Move step up" ${i === 0 ? "disabled" : ""}>${icon("arrow-up", 12)}</button><button title="Move down" data-node-down="${i}" aria-label="Move step down" ${i === n.length - 1 ? "disabled" : ""}>${icon("arrow-down", 12)}</button><button title="Edit" data-node-edit="${i}" aria-label="Edit step">${icon("pencil", 12)}</button><button title="Remove" data-node-del="${i}" aria-label="Remove step" ${n.length <= 2 ? "disabled" : ""}>${icon("x", 12)}</button></div></div>`).join(`<span class="flow-arrow">↓</span>`);
   return `${heading("Workflow builder", "Design how your AI employees collaborate.", `<button class="btn primary" data-action="run-workflow">${icon("play")} Run workflow</button>`)}<div class="panel" style="margin-bottom:14px"><div class="panel-head"><div><h3>${esc(wfDraft.name)}</h3><p>${n.length} nodes · Sequential execution</p></div><span class="status ${JSON.stringify(wfDraft) === JSON.stringify(S.workflow) ? "online" : "pending"}">${JSON.stringify(wfDraft) === JSON.stringify(S.workflow) ? "Saved" : "Unsaved changes"}</span></div><div class="workflow-canvas">${nodeHtml}</div></div><div class="panel"><h3 style="margin-top:0">Workflow controls</h3><p class="muted" style="font-size:11px">Add, reorder or edit steps, then save. Running the workflow creates one task per step on your Tasks board, assigned to the employee named in each step.</p><div class="toolbar" style="margin:15px 0 0"><button class="btn secondary" data-action="add-node">${icon("plus")} Add node</button><button class="btn secondary" data-action="rename-workflow">${icon("pencil")} Rename</button><button class="btn secondary" data-action="save-workflow">${icon("save")} Save workflow</button></div></div>`;
 }
 function chatBubble(m) {
@@ -360,6 +379,12 @@ function render(page = currentPage) {
   const total = S.tasks.length, done = S.tasks.filter(t => t.status === "completed").length, pct = total ? Math.round(done / total * 100) : 0;
   $("#sidebarPct").textContent = `${pct}%`; $("#sidebarBar").style.width = `${pct}%`;
   $("#sidebarCount").textContent = `${done} of ${total} tasks completed`;
+  if (currentUser) {
+    const initials = (currentUser.name || currentUser.email || "?").split(/\s+/).filter(Boolean).map(w => w[0]).join("").slice(0, 2).toUpperCase();
+    $("#profileAvatar").textContent = initials; $("#topAvatar").textContent = initials; $("#topAvatar").title = currentUser.name || currentUser.email;
+    $("#profileName").textContent = currentUser.name || currentUser.email;
+    $("#profileRole").textContent = currentUser.role === "admin" ? "Administrator" : "Team member";
+  }
   const box = $("#chatMessages"); if (box) box.scrollTop = box.scrollHeight;
   refreshIcons();
   window.scrollTo({ top: 0 });
@@ -367,6 +392,7 @@ function render(page = currentPage) {
 
 /* ---------- Employee modal (static markup in index.html) ---------- */
 function openEmployeeModal(emp = null) {
+  rememberFocus();
   $("#employeeForm").reset();
   $("#employeeId").value = emp?.id || "";
   $("#employeeName").value = emp?.name || "";
@@ -380,7 +406,7 @@ function openEmployeeModal(emp = null) {
   $("#modalBackdrop").classList.add("show");
   $("#employeeName").focus();
 }
-function closeModal() { $("#modalBackdrop").classList.remove("show"); }
+function closeModal() { const el = $("#modalBackdrop"); if (!el.classList.contains("show")) return; el.classList.remove("show"); restoreFocus(); }
 
 /* ---------- Actions ---------- */
 const assigneeNames = () => S.employees.filter(e => e.status !== "paused").map(e => e.name);
@@ -491,7 +517,7 @@ function openProfileMenu(anchor) {
   if (existing) return existing.remove();
   const panel = document.createElement("div");
   panel.className = "popover"; panel.id = "profilePanel";
-  panel.innerHTML = `<button class="pop-item" data-page="settings"><span class="activity-icon">${icon("settings")}</span><div><b>Settings</b><small>Workspace preferences</small></div></button><button class="pop-item" data-action="reset-data"><span class="activity-icon" style="background:#40262e;color:#f28c95">${icon("rotate-ccw")}</span><div><b>Reset demo data</b><small>Restore starter workspace</small></div></button><button class="pop-item" data-action="logout"><span class="activity-icon">${icon("log-out")}</span><div><b>Sign out</b><small>End this session</small></div></button>`;
+  panel.innerHTML = `<button class="pop-item" data-page="settings"><span class="activity-icon">${icon("settings")}</span><div><b>Settings</b><small>Workspace preferences</small></div></button>${currentUser?.role === "admin" ? `<button class="pop-item" data-action="reset-data"><span class="activity-icon" style="background:#40262e;color:#f28c95">${icon("rotate-ccw")}</span><div><b>Reset demo data</b><small>Restore starter workspace</small></div></button>` : ""}<button class="pop-item" data-action="logout"><span class="activity-icon">${icon("log-out")}</span><div><b>Sign out</b><small>End this session</small></div></button>`;
   document.body.appendChild(panel);
   const r = anchor.getBoundingClientRect();
   panel.style.left = `${r.left}px`; panel.style.bottom = `${window.innerHeight - r.top + 8}px`; panel.style.top = "auto";
@@ -514,12 +540,13 @@ async function runAction(action, source = null) {
   else if (action === "save-key") { const provider = source?.dataset.provider; const field = document.getElementById(`key-${provider}`); if (!field?.value.trim()) return toast("Enter an API key first"); await api(`/admin/ai-keys/${provider}`, { method: "PUT", body: { apiKey: field.value.trim() } }); field.value = ""; const data = await api("/bootstrap"); S.aiProviders = data.aiProviders; render("settings"); toast(`${provider} key saved securely`); }
   else if (action === "remove-key") { const provider = source?.dataset.provider; await api(`/admin/ai-keys/${provider}`, { method: "DELETE" }); const data = await api("/bootstrap"); S.aiProviders = data.aiProviders; render("settings"); toast(`${provider} key removed`); }
   else if (action === "refresh-models") { const provider = source?.dataset.provider; const data = await api(`/ai/models/${provider}`); S.aiProviders[provider] = { ...(S.aiProviders[provider] || {}), configured: true, models: data.models }; if (!data.models.includes(S.aiSelection?.model)) S.aiSelection.model = data.models[0] || ""; render("settings"); toast(`${data.models.length} models loaded`); }
-  else if (action === "logout") { localStorage.removeItem(AUTH_KEY); authToken = ""; location.reload(); }
+  else if (action === "logout") { try { await api("/auth/logout", { method: "POST" }); } catch (_) { /* token is dropped locally either way */ } localStorage.removeItem(AUTH_KEY); authToken = ""; location.reload(); }
   else if (action === "delete-user") { const id = source?.dataset.userId; confirmBox("Remove account?", "This user will no longer be able to sign in.", async () => { await api(`/admin/users/${id}`, { method: "DELETE" }); await loadAdminUsers(); toast("Account removed"); }, "Remove"); }
-  else if (action === "reset-data") confirmBox("Reset demo data?", "This restores the starter employees, tasks, projects and approvals.", async () => {
-    if (S.online) { try { await api("/reset", { method: "POST" }); } catch (e) { goOffline(e); } }
-    const keep = { online: S.online, provider: S.provider };
-    S = Object.assign(seedState(), keep); persist(); wfDraft = null; render(); toast("Demo data restored");
+  else if (action === "reset-data") confirmBox("Reset workspace data?", "This restores the starter employees, tasks, projects and approvals. User accounts, AI keys and the audit log are kept. This cannot be undone.", async () => {
+    await api("/reset", { method: "POST" });
+    const data = await api("/bootstrap");
+    Object.assign(S, data, { online: true, provider: data.aiProvider, aiProviders: data.aiProviders || {}, agentRuns: data.agentRuns || [], artifacts: data.artifacts || [] });
+    wfDraft = null; render(); toast("Workspace data restored");
   }, "Reset");
 }
 
@@ -609,7 +636,18 @@ document.addEventListener("submit", async e => {
   try { await sendChat(msg); } catch (err) { $("#typing")?.remove(); toast(err.message || "Message failed"); }
   input.disabled = false; input.focus();
 });
-document.addEventListener("keydown", e => { if (e.key === "Escape") { closeDialog(); closeModal(); closePopovers(); } });
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") { closeDialog(); closeModal(); closePopovers(); return; }
+  if (e.key !== "Tab") return;
+  // Keep keyboard focus inside whichever dialog is open.
+  const layer = $("#dialogBackdrop") || $("#modalBackdrop.show"); if (!layer) return;
+  const items = [...layer.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]):not([type="hidden"]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')].filter(x => x.offsetParent !== null);
+  if (!items.length) return;
+  const first = items[0], last = items[items.length - 1];
+  if (!layer.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+  else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+});
 
 $("#employeeForm").addEventListener("submit", async e => {
   e.preventDefault();
@@ -636,11 +674,11 @@ function showLogin(message = "") {
   document.body.classList.add("auth-locked");
   let layer = document.getElementById("authLayer");
   if (!layer) { layer = document.createElement("div"); layer.id = "authLayer"; document.body.appendChild(layer); }
-  layer.innerHTML = `<div class="auth-card"><div class="auth-brand">NEXUS <span>AI</span></div><p class="auth-eyebrow">SECURE WORKSPACE</p><h1>Welcome back</h1><p class="muted">Sign in with an account created by the administrator.</p>${message ? `<div class="auth-error">${esc(message)}</div>` : ""}<form id="loginForm"><label class="config-label">Email address<input name="email" type="email" required autocomplete="username" placeholder="you@example.com"></label><label class="config-label">Password<input name="password" type="password" required autocomplete="current-password"></label><button class="btn primary auth-submit" type="submit">Sign in</button></form><small>Public registration is disabled. Ask the administrator for an account.</small></div>`;
+  layer.innerHTML = `<div class="auth-card"><div class="auth-brand">NEXUS <span>AI</span></div><p class="auth-eyebrow">SECURE WORKSPACE</p><h1>Welcome back</h1><p class="muted">Sign in with an account created by the administrator.</p>${message ? `<div class="auth-error">${esc(message)}</div>` : ""}<form id="loginForm"><label class="config-label">Email address<input name="email" type="email" required autocomplete="username" placeholder="you@example.com"></label><label class="config-label">Password<input name="password" type="password" required autocomplete="current-password"></label><button class="btn primary auth-submit" type="submit">Sign in</button></form><small>Public registration is disabled. Ask the administrator for an account.</small><p class="auth-legal"><a href="/privacy.html">Privacy</a> · <a href="/terms.html">Terms</a></p></div>`;
 }
 async function loadAdminUsers() {
   const target = document.getElementById("adminUsers"); if (!target || currentUser?.role !== "admin") return;
-  try { const users = await api("/admin/users"); target.innerHTML = `<h4>Accounts (${users.length})</h4>${users.map(u=>`<div class="admin-user"><span><b>${esc(u.name)}</b><small>${esc(u.email)} · ${esc(u.role)}</small></span>${u.role === "admin" ? "<span class=\"status online\">Protected</span>" : `<button class="btn secondary" data-action="delete-user" data-user-id="${esc(u.id)}">Remove</button>`}</div>`).join("")}`; } catch (e) { target.textContent = e.message; }
+  try { const users = await api("/admin/users"); const events = await api("/admin/audit").catch(() => []); const auditHtml = events.length ? `<h4 style="margin-top:18px">Recent security events</h4>${events.slice(0, 12).map(a => `<div class="admin-user"><span><b>${esc(a.action)}</b><small>${esc(a.actor)}${a.detail ? ` · ${esc(a.detail)}` : ""} · ${timeAgo(a.at)}</small></span></div>`).join("")}` : ""; target.innerHTML = `<h4>Accounts (${users.length})</h4>${users.map(u=>`<div class="admin-user"><span><b>${esc(u.name)}</b><small>${esc(u.email)} · ${esc(u.role)}</small></span>${u.role === "admin" ? "<span class=\"status online\">Protected</span>" : `<button class="btn secondary" data-action="delete-user" data-user-id="${esc(u.id)}">Remove</button>`}</div>`).join("")}${auditHtml}`; } catch (e) { target.textContent = e.message; }
 }
 
 /* ---------- Boot ---------- */
@@ -661,8 +699,14 @@ async function boot() {
   // Authenticated sessions only: keep workspace data fresh while the tab is visible.
   setInterval(async () => {
     if (!S.online || document.hidden || $("#dialogBackdrop") || $("#modalBackdrop.show")) return;
-    try { const data = await api("/bootstrap"); Object.assign(S, { activity: data.activity, approvals: data.approvals, tasks: data.tasks, employees: data.employees }); if (["dashboard", "activity", "approvals", "office"].includes(currentPage)) render(); } catch (_) { /* retry next tick */ }
+    try {
+      const data = await api("/bootstrap"); const wasDown = S.reconnecting; S.reconnecting = false;
+      Object.assign(S, { activity: data.activity, approvals: data.approvals, tasks: data.tasks, employees: data.employees });
+      if (wasDown || ["dashboard", "activity", "approvals", "office"].includes(currentPage)) render();
+    } catch (_) { if (authToken && !S.reconnecting) { S.reconnecting = true; updateStatusPill(); } /* retry next tick */ }
   }, 20000);
 }
 
 boot();
+
+if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
