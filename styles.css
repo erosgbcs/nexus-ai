@@ -59,11 +59,22 @@
 .brand-mark svg{width:24px;height:24px}
 .splash{position:fixed;inset:0;background:var(--bg);z-index:200;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;text-align:center;transition:opacity .35s}
 .splash.hide{opacity:0;pointer-events:none}
-.splash-mark{width:84px;height:84px;display:grid;place-items:center;animation:splashPulse 1.4s ease-in-out infinite;margin:0 auto 10px;background:transparent;border:0;box-shadow:none}
-.splash-mark img{display:block;width:84px;height:84px;object-fit:contain;border:0;border-radius:0;margin:0 auto}
+/* Splash logo with double frame */
+@property --frame-a{syntax:"<angle>";inherits:false;initial-value:0deg}
+.splash-mark{position:relative;width:84px;height:84px;display:grid;place-items:center;margin:34px auto 44px;background:transparent;border:0;box-shadow:none}
+.splash-mark img{position:relative;z-index:1;display:block;width:84px;height:84px;object-fit:contain;border:0;border-radius:21px;margin:0 auto;box-shadow:0 0 34px #0a6cf555;animation:splashPulse 1.8s ease-in-out infinite}
+.splash-mark::before,.splash-mark::after{content:"";position:absolute;padding:2px;pointer-events:none;
+  background:conic-gradient(from var(--frame-a),#08d7ed2e 0 55%,#08d7ed 82%,#0751f5 97%,#08d7ed2e 100%);
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;
+  mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);mask-composite:exclude}
+.splash-mark::before{inset:-13px;border-radius:34px;animation:frameSpin 2.6s linear infinite,frameGlow 1.8s ease-in-out infinite}
+.splash-mark::after{inset:-28px;border-radius:47px;opacity:.7;animation:frameSpin 3.8s linear infinite reverse,frameGlow 1.8s ease-in-out .35s infinite}
 .splash b{font:700 24px "Space Grotesk",sans-serif;letter-spacing:1.5px}.splash b span{color:#08cbe9}
 .splash small{color:#7785a2;font-size:10px;letter-spacing:4px}
-@keyframes splashPulse{50%{transform:scale(1.07)}}
+@keyframes splashPulse{50%{transform:scale(1.05)}}
+@keyframes frameSpin{to{--frame-a:360deg}}
+@keyframes frameGlow{50%{filter:drop-shadow(0 0 7px #08d7ed99)}}
+@media(prefers-reduced-motion:reduce){.splash-mark img,.splash-mark::before,.splash-mark::after{animation:none}}
 .live-dot.offline{background:var(--yellow);box-shadow:0 0 10px #f2b84b99}
 .btn.danger{background:var(--red);color:#fff}.btn.danger:hover{background:#f48a90}
 .btn.danger-outline{background:transparent;border-color:#6b3540;color:#f28c95}
