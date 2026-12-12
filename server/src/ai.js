@@ -1,5 +1,7 @@
-// Maya, the Chief AI Officer. Uses an OpenAI-compatible provider when OPENAI_API_KEY is set,
+// Maya, the Chief AI Officer. Uses configured provider keys (database first, environment fallback),
 // otherwise falls back to a built-in planner so the Command Center always works.
+
+const { decryptSecret } = require('./security');
 
 const DEPARTMENT_KEYWORDS = [
   ['Development', ['code', 'build', 'app', 'website', 'site', 'api', 'backend', 'frontend', 'feature', 'bug', 'deploy', 'develop', 'database', 'landing']],
@@ -47,9 +49,13 @@ const PROVIDERS = {
 async function providerReply(message, db, history, selection = {}) {
   const providerName = Object.hasOwn(PROVIDERS, selection.provider) ? selection.provider : 'openai';
   const provider = PROVIDERS[providerName];
-  const apiKey = process.env[provider.key];
-  if (!apiKey) throw new Error(`${providerName} is not configured. Add ${provider.key} to the server environment variables.`);
-  const model = typeof selection.model === 'string' && provider.models.includes(selection.model) ? selection.model : provider.model;
+  let apiKey = '';
+  try { if (db.aiKeys?.[providerName]) apiKey = decryptSecret(db.aiKeys[providerName]); } catch (error) { throw new Error(`Could not decrypt the ${providerName} API key. Check ENCRYPTION_KEY has not changed.`); }
+  apiKey = apiKey || process.env[provider.key] || '';
+  if (!apiKey) throw new Error(`${providerName} is not configured. Ask the administrator to add its API key in Settings.`);
+  // Model IDs are loaded live from the provider catalogue; do not reject newly released models
+  // against the legacy fallback list. Keep the value bounded and free of control characters.
+  const model = typeof selection.model === 'string' && /^[a-zA-Z0-9._:/-]{1,160}$/.test(selection.model) ? selection.model : provider.model;
   const base = (process.env[`${providerName.toUpperCase()}_BASE_URL`] || provider.base).replace(/\/$/, '');
   const roster = db.employees.map(e => `${e.name} (${e.role}, ${e.department}, ${e.status})`).join('; ');
   const system = `You are Maya, Chief AI Officer of NEXUS AI, a company of AI employees. Team: ${roster}. Open tasks: ${db.tasks.filter(t => t.status !== 'completed').length}. Pending approvals: ${db.approvals.length}. Reply concisely in plain text. Plan work and name which employee should own each step. You cannot execute external actions.`;

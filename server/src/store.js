@@ -16,6 +16,10 @@ function normalize(data) {
   const seed = getSeed();
   const db = data && typeof data === 'object' ? data : {};
   for (const key of COLLECTIONS) if (!Array.isArray(db[key])) db[key] = seed[key] || [];
+  // Authentication and provider credentials were added after the original JSON seed.
+  // Always initialize these collections so first admin login cannot fail on older databases.
+  if (!Array.isArray(db.users)) db.users = [];
+  if (!db.aiKeys || typeof db.aiKeys !== 'object' || Array.isArray(db.aiKeys)) db.aiKeys = {};
   if (!db.workflow || !Array.isArray(db.workflow.nodes)) db.workflow = seed.workflow;
   if (!db.settings || typeof db.settings !== 'object') db.settings = seed.settings;
   // Backfill stable foreign-key-like references for records created by older versions.
