@@ -3,6 +3,7 @@ const crypto = require('node:crypto');
 const { readStore, updateStore, resetStore } = require('./store');
 const { respond, executeTask, PROVIDERS } = require('./ai');
 const { ADMIN_EMAIL, makePasswordHash, verifyPassword, signToken, verifyToken, encryptSecret, decryptSecret } = require('./security');
+const { completion, buildProject, makeZip, searchWeb, runSandbox } = require('./tools');
 
 const router = express.Router();
 
@@ -167,7 +168,7 @@ router.get('/overview', wrap(async (_req, res) => {
 // Everything the dashboard needs in one request.
 router.get('/bootstrap', wrap(async (_req, res) => {
   const db = await readStore();
-  res.json({ user: _req.user, employees: db.employees, tasks: db.tasks, approvals: db.approvals, projects: db.projects, activity: db.activity, workflow: db.workflow, settings: db.settings, chat: db.chat.slice(-50), aiProvider: Object.keys(PROVIDERS).find(p => process.env[PROVIDERS[p].key]) || 'built-in', aiProviders: Object.fromEntries(Object.entries(PROVIDERS).map(([key, value]) => [key, { configured: Boolean(db.aiKeys?.[key] || process.env[value.key]), models: value.models }])) });
+  res.json({ user: _req.user, employees: db.employees, tasks: db.tasks, approvals: db.approvals, projects: db.projects, activity: db.activity, workflow: db.workflow, settings: db.settings, chat: db.chat.slice(-50), agentRuns: (db.agentRuns || []).slice(0, 20).map(r => ({ id:r.id, title:r.title, status:r.status, createdAt:r.createdAt, updatedAt:r.updatedAt, steps:r.steps, approvalId:r.approvalId, artifactId:r.artifactId, error:r.error })), artifacts: (db.artifacts || []).map(a => ({ id:a.id, name:a.name, size:a.size, createdAt:a.createdAt })), aiProvider: Object.keys(PROVIDERS).find(p => process.env[PROVIDERS[p].key]) || 'built-in', aiProviders: Object.fromEntries(Object.entries(PROVIDERS).map(([key, value]) => [key, { configured: Boolean(db.aiKeys?.[key] || process.env[value.key]), models: value.models }])) });
 }));
 
 for (const [collection, schema] of Object.entries(schemas)) {
@@ -255,7 +256,7 @@ router.post('/tasks/:id/run', wrap(async (req, res) => {
   });
   if (started.error) return res.status(started.status).json({ error: started.error });
   try {
-    const result = await executeTask(started.task, started.employee);
+    const result = await executeTask(started.task, started.employee, await readStore(), { provider: req.body?.provider, model: req.body?.model });
     const saved = await updateStore(db => {
       const task = db.tasks.find(t => t.id === id);
       if (!task) return null;
@@ -287,6 +288,7 @@ router.post('/approvals/:id/decision', wrap(async (req, res) => {
     const index = db.approvals.findIndex(a => a.id === id);
     if (index < 0) return null;
     const [item] = db.approvals.splice(index, 1);
+    if (item.runId) { const run = db.agentRuns.find(r => r.id === item.runId); if (run) { run.status = decision === 'approved' ? 'approved' : 'rejected'; run.updatedAt = new Date().toISOString(); } }
     logActivity(db, decision === 'approved' ? 'check' : 'x', `${item.title} was ${decision}`, `Requested by ${item.owner}`);
     return { ...item, decision };
   });
@@ -363,7 +365,86 @@ router.post('/chat', wrap(async (req, res) => {
   res.json({ reply: result.reply, source: result.source, provider: result.provider || 'built-in', model: result.model || null, providerError: result.providerError || null, task });
 }));
 
-router.post('/reset', wrap(async (_req, res) => { await resetStore(); res.json({ ok: true }); }));
+
+// Autonomous developer: the model produces a bounded project file set, which is packaged for download.
+router.post('/developer/build', wrap(async (req, res) => {
+  const prompt = text(req.body?.prompt, 5000);
+  if (!prompt) throw bad('Describe the project you want built.');
+  const db = await readStore();
+  const project = await buildProject(db, { provider: req.body?.provider, model: req.body?.model }, prompt);
+  const zip = makeZip(project.files);
+  const artifact = { id: crypto.randomUUID(), name: `${project.projectName}.zip`, mimeType: 'application/zip', size: zip.length, contentBase64: zip.toString('base64'), createdAt: new Date().toISOString(), description: project.notes };
+  await updateStore(store => { store.artifacts.unshift(artifact); store.artifacts = store.artifacts.slice(0, 20); logActivity(store, 'code', 'AI developer generated a project', artifact.name); });
+  res.status(201).json({ artifact: { id: artifact.id, name: artifact.name, size: artifact.size, createdAt: artifact.createdAt }, files: project.files.map(f => f.path), notes: project.notes, provider: project.provider, model: project.model });
+}));
+
+// All code execution is delegated to the remote Piston sandbox; source is never eval'd in this server.
+router.post('/developer/execute', wrap(async (req, res) => {
+  const result = await runSandbox(text(req.body?.language, 20), req.body?.code, req.body?.stdin || '');
+  await updateStore(db => logActivity(db, 'terminal', `Sandbox executed ${result.language} code`, `Exit code: ${result.code}`));
+  res.json(result);
+}));
+
+router.post('/research/search', wrap(async (req, res) => {
+  const query = text(req.body?.query, 500);
+  if (!query) throw bad('Enter a research question.');
+  const result = await searchWeb(query);
+  await updateStore(db => logActivity(db, 'search', 'Research completed', query));
+  res.json(result);
+}));
+
+// Sequential multi-agent delegation with durable progress records and a final human-review gate.
+router.post('/agents/run', wrap(async (req, res) => {
+  const title = text(req.body?.title, 180) || 'AI team assignment';
+  const brief = text(req.body?.brief, 4000);
+  const ids = Array.isArray(req.body?.employeeIds) ? req.body.employeeIds.slice(0, 3).map(Number) : [];
+  if (!brief) throw bad('Describe the work for the AI team.');
+  const initial = await updateStore(db => {
+    const selected = ids.length ? db.employees.filter(e => ids.includes(e.id) && e.status !== 'paused') : db.employees.filter(e => e.name !== 'Maya' && e.status !== 'paused').slice(0, 3);
+    if (!selected.length) throw bad('Select at least one active AI employee.');
+    const run = { id: crypto.randomUUID(), title, brief, status: 'running', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), steps: selected.map(e => ({ employeeId: e.id, employee: e.name, role: e.role, status: 'queued', result: '' })) };
+    db.agentRuns.unshift(run); db.agentRuns = db.agentRuns.slice(0, 30); logActivity(db, 'users', 'Multi-agent run started', title);
+    return { run, employees: selected };
+  });
+  let previous = '';
+  try {
+    for (let i = 0; i < initial.employees.length; i++) {
+      const employee = initial.employees[i];
+      await updateStore(db => { const r = db.agentRuns.find(x => x.id === initial.run.id); r.steps[i].status = 'running'; r.updatedAt = new Date().toISOString(); });
+      const db = await readStore();
+      const result = await completion(db, { provider: req.body?.provider, model: req.body?.model }, [
+        { role: 'system', content: `You are ${employee.name}, ${employee.role} in ${employee.department}. ${employee.instructions || ''} Complete your assigned part and return a useful deliverable. Use the previous employee handoff as context. Be explicit about assumptions and unresolved work.` },
+        { role: 'user', content: `Overall assignment: ${brief}\nYour responsibility: ${employee.role}\nPrevious handoff:\n${previous || 'You are the first employee; define your contribution.'}\nProduce your actual work now.` }
+      ], 2500, 14000);
+      previous = `${employee.name} (${employee.role}) deliverable:\n${result.content}`;
+      await updateStore(store => { const r = store.agentRuns.find(x => x.id === initial.run.id); r.steps[i].status = 'completed'; r.steps[i].result = result.content; r.updatedAt = new Date().toISOString(); });
+    }
+    const final = await updateStore(db => {
+      const r = db.agentRuns.find(x => x.id === initial.run.id); r.status = db.settings.requireApproval ? 'awaiting_approval' : 'completed'; r.updatedAt = new Date().toISOString();
+      const report = `# ${r.title}\n\n${r.steps.map(s => `## ${s.employee} — ${s.role}\n\n${s.result}`).join('\n\n')}`;
+      const artifact = { id: crypto.randomUUID(), name: `${r.title.replace(/[^a-z0-9-_]/gi, '-').slice(0, 45) || 'team-report'}.md`, mimeType: 'text/markdown', size: Buffer.byteLength(report), contentBase64: Buffer.from(report).toString('base64'), createdAt: new Date().toISOString() };
+      db.artifacts.unshift(artifact); db.artifacts = db.artifacts.slice(0, 20); r.artifactId = artifact.id;
+      if (db.settings.requireApproval) { const approval = { id: nextId(db.approvals), title: `Review AI team deliverable: ${r.title}`, detail: `All ${r.steps.length} agent steps completed. Review the generated report before accepting it.`, owner: 'Maya', type: 'AI deliverable', runId: r.id, artifactId: artifact.id }; db.approvals.unshift(approval); r.approvalId = approval.id; }
+      logActivity(db, 'check', 'Multi-agent run finished', r.title); return { ...r, artifact: { id: artifact.id, name: artifact.name, size: artifact.size } };
+    });
+    res.status(201).json(final);
+  } catch (error) {
+    await updateStore(db => { const r = db.agentRuns.find(x => x.id === initial.run.id); if (r) { r.status = 'failed'; r.error = text(error.message, 500); r.updatedAt = new Date().toISOString(); } logActivity(db, 'alert-circle', 'Multi-agent run failed', title); });
+    throw error;
+  }
+}));
+router.get('/agents/runs', wrap(async (_req, res) => res.json((await readStore()).agentRuns || [])));
+router.get('/artifacts', wrap(async (_req, res) => res.json((await readStore()).artifacts.map(a => ({ id:a.id, name:a.name, size:a.size, mimeType:a.mimeType, createdAt:a.createdAt })))));
+router.get('/artifacts/:id/download', wrap(async (req, res) => {
+  const artifact = (await readStore()).artifacts.find(a => a.id === req.params.id);
+  if (!artifact) return res.status(404).json({ error: 'Artifact not found.' });
+  const data = Buffer.from(artifact.contentBase64, 'base64');
+  res.setHeader('Content-Type', artifact.mimeType || 'application/octet-stream');
+  res.setHeader('Content-Disposition', `attachment; filename="${artifact.name.replace(/["\\\r\n]/g, '_')}"`);
+  res.setHeader('Content-Length', data.length); res.send(data);
+}));
+
+router.post('/reset', wrap(async (_req, res) => { const before = await readStore(); const seed = await resetStore(); seed.users = before.users || []; seed.aiKeys = before.aiKeys || {}; seed.artifacts = before.artifacts || []; seed.agentRuns = before.agentRuns || []; await require('./store').writeStore(seed); res.json({ ok: true }); }));
 
 router.use((_req, res) => res.status(404).json({ error: 'Not found.' }));
 

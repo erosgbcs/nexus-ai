@@ -120,3 +120,14 @@ Before starting the server, copy `.env.example` to `.env` and set these required
 Start with `npm install` and `npm start`. Sign in using the administrator email and the `ADMIN_PASSWORD` you configured. Open **Settings** to add OpenAI, Groq, or Gemini API keys. Keys are encrypted server-side and stored in the configured database; they are never sent back to the browser. Use **Refresh latest models** to retrieve the provider's current model list. The administrator can create accounts from the same Settings page. Give each new user their email and temporary password through a secure channel.
 
 Changing `ADMIN_PASSWORD` after the administrator account has already been created does not reset that account's password. Use a password reset workflow or update the account record securely if you need to rotate it. Never commit `.env` or expose API keys in frontend code.
+
+
+## AI Studio tools (added)
+
+- **Project builder:** asks the configured AI provider for a bounded project (up to 12 files / 120 KB) and stores a downloadable ZIP artifact in the database.
+- **Code sandbox:** sends code to the external Piston execution service (`emkc.org`). The code is not evaluated inside the NEXUS API server. Do not submit secrets or private source code unless you are comfortable sending it to that service.
+- **Web research:** uses Tavily Search. Configure `TAVILY_API_KEY` in Vercel Project Settings → Environment Variables, then redeploy.
+- **Multi-agent runs:** delegates sequentially to up to three active employees, passes each handoff to the next employee, stores step results, and creates a Markdown report. If `requireApproval` is enabled, the final report waits in Approvals.
+- **Deliverables:** project ZIPs and agent reports are stored in the configured database. Keep the Neon database configured on Vercel; artifacts are not durable in serverless local filesystems.
+
+AI Studio requires a configured OpenAI, Groq, or Gemini key in the administrator Settings. Vercel function duration is set to 60 seconds; agent runs are deliberately limited to three employees to fit within that request window.

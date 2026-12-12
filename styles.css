@@ -78,3 +78,17 @@ body.auth-locked > :not(#authLayer) { visibility: hidden !important; }
 .admin-user-form { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; align-items: end; }.admin-user-form .config-label { min-width: 0; }.admin-user-form button { min-height: 40px; }
 .admin-users { margin-top: 18px; }.admin-users h4 { margin: 0 0 10px; }.admin-user { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:11px 0; border-top:1px solid var(--border, rgba(255,255,255,.1)); }.admin-user span:first-child { display:grid; gap:4px; }.admin-user small { color:var(--muted,#8990a3); }
 @media(max-width:600px){ .auth-card { padding:24px; }.admin-user-form { grid-template-columns:1fr; } }
+
+/* AI Studio forms and result surfaces */
+.settings-grid .config-label input,
+.settings-grid .config-label textarea,
+.settings-grid .config-label select{width:100%;min-width:0;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:11px;color:var(--text);outline:none;font-size:11px}
+.settings-grid .config-label textarea{resize:vertical;line-height:1.55;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+.settings-grid .config-label input:focus,
+.settings-grid .config-label textarea:focus,
+.settings-grid .config-label select:focus{border-color:var(--purple)}
+.settings-grid .panel>p.muted{font-size:10px;line-height:1.65}
+.settings-grid .panel form>.btn{margin-top:5px}
+.settings-grid pre.task-result{min-height:70px;padding:12px;background:var(--panel2);border:1px solid var(--line);border-radius:9px;color:var(--text);font-size:10px;line-height:1.6}
+.settings-grid .admin-user a{display:inline-block;margin-top:6px;color:var(--purple2);font-size:10px}
+@media(max-width:900px){.settings-grid{grid-template-columns:1fr}}

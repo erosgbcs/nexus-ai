@@ -78,6 +78,7 @@ const AUTH_KEY = "nexusAuthToken";
 let authToken = localStorage.getItem(AUTH_KEY) || "";
 let empFilter = "all", empQuery = "", taskFilter = "all", taskQuery = "";
 let wfDraft = null;
+S.agentRuns = []; S.artifacts = [];
 
 function persist() {
   try { const { online, provider, aiProviders, ...data } = S; localStorage.setItem(STORE_KEY, JSON.stringify(data)); } catch (_) { /* storage unavailable */ }
@@ -329,8 +330,23 @@ ${people}<div class="office-door">ENTRANCE</div></div><div class="office-footer"
 <div class="office-bottom-grid"><section class="panel"><div class="panel-head"><div><h3>Who's in the office</h3><p>Select an employee in the office to view their role.</p></div><span class="status online">Open</span></div>${employeeTable(S.employees)}</section><section class="panel"><div class="panel-head"><h3>Office activity</h3></div>${activityItems(5)}</section></div>`;
 }
 
-const renderers = { dashboard: renderDashboard, office: renderOffice, employees: renderEmployees, departments: renderDepartments, projects: renderProjects, tasks: renderTasks, workflow: renderWorkflow, command: renderCommand, activity: renderActivity, approvals: renderApprovals, analytics: renderAnalytics, settings: renderSettings };
-const pageNames = { dashboard: "Dashboard", employees: "Employees", departments: "Departments", projects: "Projects", tasks: "Tasks", workflow: "Workflow Builder", command: "Command Center", activity: "Live Activity", approvals: "Approvals", analytics: "Analytics", settings: "Settings", office: "Virtual Office" };
+
+function renderStudio() {
+  const employeeOptions = S.employees.filter(e => e.name !== 'Maya' && e.status !== 'paused').map(e => `<label class="setting-row"><span>${esc(e.name)}<small>${esc(e.role)}</small></span><input type="checkbox" name="employeeIds" value="${e.id}" ${['Alex','Sofia','Noah'].includes(e.name) ? 'checked' : ''}></label>`).join('');
+  const artifacts = (S.artifacts || []).map(a => `<div class="admin-user"><span><b>${esc(a.name)}</b><small>${Math.max(1, Math.round((a.size || 0)/1024))} KB · ${new Date(a.createdAt).toLocaleString()}</small></span><button class="btn secondary" data-download-artifact="${esc(a.id)}">Download</button></div>`).join('') || '<p class="muted">Generated files will appear here.</p>';
+  const runs = (S.agentRuns || []).slice(0,8).map(r => `<div class="admin-user"><span><b>${esc(r.title)}</b><small>${esc(r.status)} · ${(r.steps || []).filter(s=>s.status==='completed').length}/${(r.steps || []).length} agents completed</small></span>${r.artifactId ? `<button class="btn secondary" data-download-artifact="${esc(r.artifactId)}">Report</button>` : ''}</div>`).join('') || '<p class="muted">No agent runs yet.</p>';
+  return `${heading('AI Studio', 'Build software, execute code in a remote sandbox, research the web and coordinate your AI workforce.')}<div class="settings-grid">
+  <section class="panel"><div class="panel-head"><h3>${icon('code',18)} Autonomous developer</h3><span class="status online">Project builder</span></div><p class="muted">Describe an application. The selected AI provider generates a project with source files and a README, then packages it as a ZIP.</p><form id="developerForm"><label class="config-label">Project brief<textarea name="prompt" rows="5" required placeholder="Build a responsive task tracker with HTML, CSS and JavaScript..."></textarea></label><button class="btn primary" type="submit">${icon('wand-sparkles')} Build project ZIP</button></form><div id="developerResult" class="muted" style="margin-top:12px"></div></section>
+  <section class="panel"><div class="panel-head"><h3>${icon('terminal',18)} Code sandbox</h3><span class="status online">Remote isolated runtime</span></div><p class="muted">Code runs on the Piston sandbox service, not inside the NEXUS server. Do not submit secrets.</p><form id="sandboxForm"><label class="config-label">Language<select name="language"><option value="python">Python</option><option value="javascript">JavaScript</option><option value="typescript">TypeScript</option><option value="cpp">C++</option><option value="c">C</option><option value="java">Java</option></select></label><label class="config-label">Source code<textarea name="code" rows="7" required spellcheck="false" placeholder="print('Hello from NEXUS')"></textarea></label><label class="config-label">Standard input (optional)<textarea name="stdin" rows="2"></textarea></label><button class="btn primary" type="submit">${icon('play')} Run in sandbox</button></form><pre id="sandboxResult" class="task-result" style="white-space:pre-wrap;overflow:auto"></pre></section>
+  <section class="panel"><div class="panel-head"><h3>${icon('globe',18)} Internet research</h3><span class="status pending">Tavily required</span></div><p class="muted">Search the web and receive source links and excerpts. Configure TAVILY_API_KEY in Vercel.</p><form id="researchForm"><label class="config-label">Research question<input name="query" required placeholder="Compare current web framework options..."></label><button class="btn primary" type="submit">${icon('search')} Research web</button></form><div id="researchResult" style="margin-top:12px"></div></section>
+  <section class="panel"><div class="panel-head"><h3>${icon('users',18)} Multi-agent delegation</h3><span class="status online">Sequential team</span></div><p class="muted">Each employee receives the brief and the previous employee's handoff. A final report is created. When approval is enabled, the report waits in Approvals.</p><form id="agentForm"><label class="config-label">Assignment title<input name="title" required placeholder="Launch a new product website"></label><label class="config-label">Team brief<textarea name="brief" rows="4" required placeholder="Describe the outcome, constraints and expected deliverables..."></textarea></label><div class="config-label">Choose employees${employeeOptions}</div><button class="btn primary" type="submit">${icon('workflow')} Run AI team</button></form></section>
+  <section class="panel"><div class="panel-head"><h3>${icon('activity',18)} Agent run monitor</h3><button class="btn secondary" data-action="refresh-studio">Refresh</button></div><div id="agentRuns">${runs}</div></section>
+  <section class="panel"><div class="panel-head"><h3>${icon('folder-down',18)} Generated deliverables</h3><button class="btn secondary" data-action="refresh-studio">Refresh</button></div><div id="studioArtifacts">${artifacts}</div></section>
+  </div>`;
+}
+
+const renderers = { studio: renderStudio, dashboard: renderDashboard, office: renderOffice, employees: renderEmployees, departments: renderDepartments, projects: renderProjects, tasks: renderTasks, workflow: renderWorkflow, command: renderCommand, activity: renderActivity, approvals: renderApprovals, analytics: renderAnalytics, settings: renderSettings };
+const pageNames = { studio: "AI Studio", dashboard: "Dashboard", employees: "Employees", departments: "Departments", projects: "Projects", tasks: "Tasks", workflow: "Workflow Builder", command: "Command Center", activity: "Live Activity", approvals: "Approvals", analytics: "Analytics", settings: "Settings", office: "Virtual Office" };
 function render(page = currentPage) {
   if (page !== "workflow") wfDraft = null;
   currentPage = renderers[page] ? page : "dashboard";
@@ -484,6 +500,7 @@ function openProfileMenu(anchor) {
 function closePopovers() { $("#notifPanel")?.remove(); $("#profilePanel")?.remove(); }
 
 async function runAction(action, source = null) {
+  if (action === "refresh-studio") { const [runs, artifacts] = await Promise.all([api("/agents/runs"), api("/artifacts")]); S.agentRuns = runs; S.artifacts = artifacts; render("studio"); return; }
   if (action === "add-employee") openEmployeeModal();
   else if (action === "new-task") newTaskDialog();
   else if (action === "new-project") newProjectDialog();
@@ -513,6 +530,7 @@ document.addEventListener("click", async e => {
   try {
     const bell = t.closest("[data-bell]"); if (bell) return openNotifications(bell);
     const more = t.closest("[data-profile-more]"); if (more) return openProfileMenu(more);
+    const download = t.closest("[data-download-artifact]"); if (download) { const response = await fetch(`/api/artifacts/${encodeURIComponent(download.dataset.downloadArtifact)}/download`, { headers: authToken ? { Authorization: `Bearer ${authToken}` } : {} }); if (!response.ok) throw new Error("Artifact download failed"); const blob = await response.blob(); const url = URL.createObjectURL(blob); const a = document.createElement("a"); a.href = url; a.download = S.artifacts.find(x => x.id === download.dataset.downloadArtifact)?.name || "nexus-deliverable"; a.click(); URL.revokeObjectURL(url); return; }
     const nav = t.closest("[data-page]"); if (nav) { closePopovers(); render(nav.dataset.page); if (nav.dataset.page === "settings") loadAdminUsers(); $("#sidebar").classList.remove("open"); return; }
     const edit = t.closest("[data-edit]"); if (edit) return openEmployeeModal(S.employees.find(x => x.id == edit.dataset.edit));
     const tog = t.closest("[data-toggle]");
@@ -578,6 +596,10 @@ document.addEventListener("change", e => {
 });
 
 document.addEventListener("submit", async e => {
+  if (e.target.id === "developerForm") { e.preventDefault(); const form=e.target, button=form.querySelector('button[type="submit"]'), output=$('#developerResult'); button.disabled=true; button.textContent='Building project…'; try { const result=await api('/developer/build',{method:'POST',body:{prompt:form.elements.namedItem('prompt').value,provider:S.aiSelection?.provider,model:S.aiSelection?.model}}); output.innerHTML=`<b>${esc(result.artifact.name)}</b><br>${result.files.map(esc).join('<br>')}<br><button class="btn secondary" data-download-artifact="${esc(result.artifact.id)}">Download project ZIP</button>`; const arts=await api('/artifacts'); S.artifacts=arts; toast('Project generated'); } catch(err) { output.textContent=err.message; } finally { button.disabled=false; button.innerHTML=`${icon('wand-sparkles')} Build project ZIP`; refreshIcons(); } return; }
+  if (e.target.id === "sandboxForm") { e.preventDefault(); const form=e.target, button=form.querySelector('button[type="submit"]'), output=$('#sandboxResult'); button.disabled=true; button.textContent='Executing…'; try { const result=await api('/developer/execute',{method:'POST',body:{language:form.elements.namedItem('language').value,code:form.elements.namedItem('code').value,stdin:form.elements.namedItem('stdin').value}}); output.textContent=`Exit code: ${result.code}\n\nSTDOUT:\n${result.stdout || '(empty)'}\n\nSTDERR:\n${result.stderr || '(empty)'}`; } catch(err) { output.textContent=err.message; } finally { button.disabled=false; button.innerHTML=`${icon('play')} Run in sandbox`; refreshIcons(); } return; }
+  if (e.target.id === "researchForm") { e.preventDefault(); const form=e.target, button=form.querySelector('button[type="submit"]'), output=$('#researchResult'); button.disabled=true; button.textContent='Searching…'; try { const result=await api('/research/search',{method:'POST',body:{query:form.elements.namedItem('query').value}}); output.innerHTML=`${result.answer?`<p>${esc(result.answer)}</p>`:''}${result.results.map(r=>`<article class="admin-user"><span><b>${esc(r.title)}</b><small>${esc(r.content)}</small><a href="${esc(r.url)}" target="_blank" rel="noopener">Open source</a></span></article>`).join('')}`; } catch(err) { output.textContent=err.message; } finally { button.disabled=false; button.innerHTML=`${icon('search')} Research web`; refreshIcons(); } return; }
+  if (e.target.id === "agentForm") { e.preventDefault(); const form=e.target, button=form.querySelector('button[type="submit"]'); const employeeIds=[...form.querySelectorAll('input[name="employeeIds"]:checked')].map(x=>Number(x.value)); button.disabled=true; button.textContent='Agents working…'; try { const result=await api('/agents/run',{method:'POST',body:{title:form.elements.namedItem('title').value,brief:form.elements.namedItem('brief').value,employeeIds,provider:S.aiSelection?.provider,model:S.aiSelection?.model}}); const [runs,artifacts]=await Promise.all([api('/agents/runs'),api('/artifacts')]); S.agentRuns=runs; S.artifacts=artifacts; render('studio'); toast(result.status==='awaiting_approval'?'Team finished — awaiting approval':'AI team completed'); } catch(err) { toast(err.message); } finally { const b=$('#agentForm button[type="submit"]'); if(b){b.disabled=false;b.innerHTML=`${icon('workflow')} Run AI team`;refreshIcons();} } return; }
   if (e.target.id === "loginForm") { e.preventDefault(); const form = e.target; try { const data = await api("/auth/login", { method: "POST", body: { email: form.email.value.trim(), password: form.password.value } }); authToken = data.token; localStorage.setItem(AUTH_KEY, authToken); location.reload(); } catch (err) { showLogin(err.message); } return; }
   if (e.target.id === "createUserForm") { e.preventDefault(); const form = e.target; try { await api("/admin/users", { method: "POST", body: { name: form.name.value.trim(), email: form.email.value.trim(), password: form.password.value } }); form.reset(); await loadAdminUsers(); toast("Account created"); } catch (err) { toast(err.message); } return; }
   if (e.target.id !== "chatForm") return;
@@ -629,7 +651,7 @@ async function boot() {
   try {
     const me = await api("/auth/me"); currentUser = me.user;
     const data = await api("/bootstrap");
-    S = Object.assign(S, data, { online: true, provider: data.aiProvider, aiProviders: data.aiProviders || {} });
+    S = Object.assign(S, data, { online: true, provider: data.aiProvider, aiProviders: data.aiProviders || {}, agentRuns: data.agentRuns || [], artifacts: data.artifacts || [] });
     currentUser = data.user || currentUser;
     render();
     if (currentUser?.role === "admin") loadAdminUsers();

@@ -2,7 +2,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 
 const DB_PATH = path.join(__dirname, '..', 'data', 'db.json');
-const COLLECTIONS = ['employees', 'tasks', 'approvals', 'projects', 'activity', 'chat'];
+const COLLECTIONS = ['employees', 'tasks', 'approvals', 'projects', 'activity', 'chat', 'users', 'artifacts', 'agentRuns'];
 let writeQueue = Promise.resolve();
 let neonClient;
 let neonInit;
@@ -22,6 +22,9 @@ function normalize(data) {
   if (!db.aiKeys || typeof db.aiKeys !== 'object' || Array.isArray(db.aiKeys)) db.aiKeys = {};
   if (!db.workflow || !Array.isArray(db.workflow.nodes)) db.workflow = seed.workflow;
   if (!db.settings || typeof db.settings !== 'object') db.settings = seed.settings;
+  if (!db.aiKeys || typeof db.aiKeys !== 'object') db.aiKeys = {};
+  if (!Array.isArray(db.artifacts)) db.artifacts = [];
+  if (!Array.isArray(db.agentRuns)) db.agentRuns = [];
   // Backfill stable foreign-key-like references for records created by older versions.
   for (const task of db.tasks) {
     const employee = db.employees.find(e => e.id === task.assigneeId || e.name === task.assignee);
