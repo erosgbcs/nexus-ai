@@ -328,6 +328,9 @@ function render(page = currentPage) {
   $("#approvalNavCount").textContent = S.approvals.length;
   const bell = $("#bellDot"); if (bell) bell.style.display = S.settings.notifications && S.approvals.length ? "block" : "none";
   updateStatusPill();
+  const total = S.tasks.length, done = S.tasks.filter(t => t.status === "completed").length, pct = total ? Math.round(done / total * 100) : 0;
+  $("#sidebarPct").textContent = `${pct}%`; $("#sidebarBar").style.width = `${pct}%`;
+  $("#sidebarCount").textContent = `${done} of ${total} tasks completed`;
   const box = $("#chatMessages"); if (box) box.scrollTop = box.scrollHeight;
   refreshIcons();
   window.scrollTo({ top: 0 });
