@@ -1,6 +1,6 @@
 const express = require('express');
 const { readStore, updateStore, resetStore } = require('./store');
-const { respond } = require('./ai');
+const { respond, executeTask } = require('./ai');
 
 const router = express.Router();
 
@@ -86,6 +86,15 @@ for (const [collection, schema] of Object.entries(schemas)) {
     const clean = schema.create(req.body || {});
     const created = await updateStore(db => {
       const record = { id: nextId(db[collection]), ...clean };
+      if (collection === 'tasks') {
+        const employee = db.employees.find(e => e.name === record.assignee);
+        const project = db.projects.find(p => p.name === record.project);
+        if (record.assignee && !employee) throw bad(`Unknown assignee: ${record.assignee}`);
+        if (record.project && record.project !== 'General' && !project) throw bad(`Unknown project: ${record.project}`);
+        record.assigneeId = employee?.id ?? null;
+        record.projectId = project?.id ?? null;
+        record.result = ''; record.executionStatus = 'idle';
+      }
       db[collection].push(record);
       const labels = { employees: ['users', `${record.name} joined as ${record.role}`], tasks: ['plus', `New task: ${record.title}`], approvals: ['clock', `Approval requested: ${record.title}`], projects: ['folder-kanban', `Project created: ${record.name}`] };
       logActivity(db, labels[collection][0], labels[collection][1]);
@@ -102,6 +111,20 @@ for (const [collection, schema] of Object.entries(schemas)) {
       if (index < 0) return null;
       db[collection][index] = { ...db[collection][index], ...clean, id };
       const item = db[collection][index];
+      if (collection === 'tasks') {
+        if ('assignee' in clean) {
+          const employee = db.employees.find(e => e.name === clean.assignee);
+          if (!employee) throw bad(`Unknown assignee: ${clean.assignee}`);
+          item.assigneeId = employee.id;
+        }
+        if ('project' in clean) {
+          const project = db.projects.find(p => p.name === clean.project);
+          if (!project && clean.project !== 'General') throw bad(`Unknown project: ${clean.project}`);
+          item.projectId = project?.id ?? null;
+        }
+      }
+      if (collection === 'employees' && 'name' in clean) db.tasks.forEach(task => { if (task.assigneeId === id) task.assignee = clean.name; });
+      if (collection === 'projects' && 'name' in clean) db.tasks.forEach(task => { if (task.projectId === id) task.project = clean.name; });
       if (collection === 'tasks' && 'status' in clean) logActivity(db, clean.status === 'completed' ? 'check' : 'play', `${item.assignee} ${clean.status === 'completed' ? 'completed' : 'updated'} a task`, item.title);
       if (collection === 'employees' && 'status' in clean) logActivity(db, clean.status === 'paused' ? 'pause' : 'play', `${item.name} is now ${clean.status}`, item.role);
       return item;
@@ -116,12 +139,53 @@ for (const [collection, schema] of Object.entries(schemas)) {
       const index = db[collection].findIndex(item => item.id === id);
       if (index < 0) return false;
       db[collection].splice(index, 1);
+      if (collection === 'employees') db.tasks.forEach(task => { if (task.assigneeId === id) { task.assigneeId = null; task.assignee = 'Unassigned'; } });
+      if (collection === 'projects') db.tasks.forEach(task => { if (task.projectId === id) { task.projectId = null; task.project = 'General'; } });
       return true;
     });
     if (!removed) return res.status(404).json({ error: 'Record not found.' });
     res.status(204).end();
   }));
 }
+
+// Execute assigned work with the configured model and persist the deliverable on the task.
+router.post('/tasks/:id/run', wrap(async (req, res) => {
+  const id = Number(req.params.id);
+  const started = await updateStore(db => {
+    const task = db.tasks.find(t => t.id === id);
+    if (!task) return { error: 'Task not found.', status: 404 };
+    if (task.executionStatus === 'running') return { error: 'This task is already running.', status: 409 };
+    const employee = db.employees.find(e => e.id === task.assigneeId);
+    if (!employee) return { error: 'Assign this task to an existing AI employee before running it.', status: 400 };
+    if (employee.status === 'paused') return { error: 'This employee is paused. Activate them before running the task.', status: 409 };
+    task.executionStatus = 'running'; task.executionError = ''; task.startedAt = new Date().toISOString(); task.status = 'in-progress';
+    logActivity(db, 'play', `${employee.name} started work`, task.title);
+    return { task: { ...task }, employee: { ...employee } };
+  });
+  if (started.error) return res.status(started.status).json({ error: started.error });
+  try {
+    const result = await executeTask(started.task, started.employee);
+    const saved = await updateStore(db => {
+      const task = db.tasks.find(t => t.id === id);
+      if (!task) return null;
+      task.result = result; task.executionStatus = 'completed'; task.executionError = '';
+      task.completedAt = new Date().toISOString(); task.status = 'completed';
+      const employee = db.employees.find(e => e.id === task.assigneeId);
+      if (employee) employee.tasks = (employee.tasks || 0) + 1;
+      logActivity(db, 'check', `${started.employee.name} delivered a task`, task.title);
+      return task;
+    });
+    res.json(saved);
+  } catch (error) {
+    await updateStore(db => {
+      const task = db.tasks.find(t => t.id === id);
+      if (task) { task.executionStatus = 'failed'; task.executionError = text(error.message, 500) || 'Execution failed.'; task.status = 'pending'; }
+      logActivity(db, 'alert-circle', `${started.employee.name} could not complete a task`, started.task.title);
+    });
+    const status = error.status || 502;
+    res.status(status).json({ error: error.message || 'Task execution failed.' });
+  }
+}));
 
 // Approving or rejecting records a decision, logs it and removes the request.
 router.post('/approvals/:id/decision', wrap(async (req, res) => {
@@ -197,6 +261,10 @@ router.post('/chat', wrap(async (req, res) => {
     store.chat = store.chat.slice(-100);
     if (result.task && store.settings.autoAssign) {
       task = { id: nextId(store.tasks), ...result.task };
+      const employee = store.employees.find(e => e.name === task.assignee);
+      const project = store.projects.find(p => p.name === task.project);
+      task.assigneeId = employee?.id ?? null; task.projectId = project?.id ?? null;
+      task.result = ''; task.executionStatus = 'idle';
       store.tasks.push(task);
       logActivity(store, 'users', `Maya assigned a task to ${task.assignee}`, task.title);
     }

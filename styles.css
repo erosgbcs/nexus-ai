@@ -43,3 +43,12 @@ button.pop-item:hover{background:#19253c}
 code{background:#1a263d;padding:1px 5px;border-radius:5px;font-size:.92em}
 .modal-actions{display:flex;gap:9px;align-items:center}
 @media(max-width:760px){.system-status{display:none}}
+
+/* AI employee execution results */
+.task-run{padding:7px 10px;font-size:10px;flex-shrink:0}
+.task-run:disabled{opacity:.55;cursor:not-allowed}
+.task-result{margin-top:9px;max-width:100%;color:#cbd5e8;font-size:10px;line-height:1.65}
+.task-result summary{color:var(--purple2);font-weight:600;cursor:pointer;user-select:none}
+.task-result>div{margin-top:8px;padding:12px;background:#101a2d;border:1px solid var(--line);border-radius:9px;white-space:normal;overflow-wrap:anywhere}
+.task-info{min-width:0}
+@media(max-width:760px){.task-run{padding:7px 8px}.task-result{max-width:100%}}

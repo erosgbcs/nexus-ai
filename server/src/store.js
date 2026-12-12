@@ -18,6 +18,15 @@ function normalize(data) {
   for (const key of COLLECTIONS) if (!Array.isArray(db[key])) db[key] = seed[key] || [];
   if (!db.workflow || !Array.isArray(db.workflow.nodes)) db.workflow = seed.workflow;
   if (!db.settings || typeof db.settings !== 'object') db.settings = seed.settings;
+  // Backfill stable foreign-key-like references for records created by older versions.
+  for (const task of db.tasks) {
+    const employee = db.employees.find(e => e.id === task.assigneeId || e.name === task.assignee);
+    const project = db.projects.find(p => p.id === task.projectId || p.name === task.project);
+    task.assigneeId = employee ? employee.id : null;
+    task.projectId = project ? project.id : null;
+    task.result = typeof task.result === 'string' ? task.result : '';
+    task.executionStatus = task.executionStatus || (task.status === 'completed' && task.result ? 'completed' : 'idle');
+  }
   return db;
 }
 

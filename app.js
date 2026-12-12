@@ -256,7 +256,7 @@ function taskFilterList() {
   return S.tasks.filter(t => (taskFilter === "all" || t.status === taskFilter) && (`${t.title} ${t.project} ${t.assignee}`).toLowerCase().includes(q));
 }
 function taskCards(list) {
-  return list.map(t => `<article class="task-card"><input type="checkbox" class="task-check" data-complete="${t.id}" ${t.status === "completed" ? "checked" : ""} aria-label="Mark complete"><div class="task-info"><b>${esc(t.title)}</b><small>${esc(t.project)} · Assigned to ${esc(t.assignee)} · ${esc(t.priority)} priority</small></div><button class="status-btn" title="Advance status" data-advance="${t.id}">${status(t.status)}</button><button class="card-more" title="Delete task" data-del-task="${t.id}">${icon("trash-2", 15)}</button></article>`).join("") || `<div class="empty-state"><b>No tasks found</b></div>`;
+  return list.map(t => `<article class="task-card"><input type="checkbox" class="task-check" data-complete="${t.id}" ${t.status === "completed" ? "checked" : ""} aria-label="Mark complete"><div class="task-info"><b>${esc(t.title)}</b><small>${esc(t.project)} · Assigned to ${esc(t.assignee)} · ${esc(t.priority)} priority</small>${t.executionStatus === 'completed' && t.result ? `<details class="task-result"><summary>View employee deliverable</summary><div>${esc(t.result).replace(/\n/g, '<br>')}</div></details>` : t.executionStatus === 'failed' ? `<small class="danger-text">Execution failed: ${esc(t.executionError || 'Unknown error')}</small>` : ''}</div>${t.executionStatus === 'running' ? `<span class="status pending">Running…</span>` : `<button class="btn secondary task-run" data-run-task="${t.id}" ${t.executionStatus === 'completed' ? 'disabled' : ''}>${icon('play', 13)} ${t.executionStatus === 'completed' ? 'Done' : 'Run'}</button>`}<button class="status-btn" title="Advance status" data-advance="${t.id}">${status(t.status)}</button><button class="card-more" title="Delete task" data-del-task="${t.id}">${icon("trash-2", 15)}</button></article>`).join("") || `<div class="empty-state"><b>No tasks found</b></div>`;
 }
 function renderTasks() {
   const chip = (key, label) => `<button class="btn secondary chip ${taskFilter === key ? "active" : ""}" data-task-filter="${key}">${label}</button>`;
@@ -507,6 +507,21 @@ document.addEventListener("click", async e => {
     const dept = t.closest("[data-dept]"); if (dept) { empQuery = dept.dataset.dept; empFilter = "all"; return render("employees"); }
     const f = t.closest("[data-filter]"); if (f) { empFilter = f.dataset.filter; return render("employees"); }
     const tf = t.closest("[data-task-filter]"); if (tf) { taskFilter = tf.dataset.taskFilter; return render("tasks"); }
+    const runTask = t.closest("[data-run-task]");
+    if (runTask) {
+      if (!S.online) return toast("Connect the NEXUS API and configure an AI provider to execute tasks.");
+      const taskId = runTask.dataset.runTask; runTask.disabled = true; runTask.textContent = "Running…";
+      try {
+        const updated = await api(`/tasks/${taskId}/run`, { method: "POST" });
+        const i = S.tasks.findIndex(x => x.id == taskId); if (i >= 0) S.tasks[i] = updated;
+        persist(); render("tasks"); toast("Employee delivered the task result");
+      } catch (err) {
+        try { const latest = await api("/tasks"); const i = S.tasks.findIndex(x => x.id == taskId); const saved = latest.find(x => x.id == taskId); if (i >= 0 && saved) S.tasks[i] = saved; persist(); render("tasks"); }
+        catch (_) { runTask.disabled = false; runTask.innerHTML = `${icon("play", 13)} Run`; refreshIcons(); }
+        toast(err.message || "Task execution failed");
+      }
+      return;
+    }
     const adv = t.closest("[data-advance]");
     if (adv) { const task = S.tasks.find(x => x.id == adv.dataset.advance); const order = ["pending", "in-progress", "completed"]; await updateRecord("tasks", task.id, { status: order[(order.indexOf(task.status) + 1) % 3] }, ["play", x => `${x.assignee} updated a task`, x => x.title]); return render("tasks"); }
     const dt = t.closest("[data-del-task]"); if (dt) { const task = S.tasks.find(x => x.id == dt.dataset.delTask); return confirmBox("Delete task?", task.title, async () => { await deleteRecord("tasks", task.id, x => `Task deleted: ${x.title}`); render("tasks"); toast("Task deleted"); }, "Delete"); }

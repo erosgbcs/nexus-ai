@@ -52,7 +52,7 @@ For local development without `DATABASE_URL`, the API uses `server/data/db.json`
 
 - **Dashboard, Analytics, Activity** are computed from real data; every action is written to the activity feed.
 - **Employees**: create, edit, delete, pause/activate, filter and search.
-- **Tasks**: create with project/assignee/priority, advance status, complete, delete, filter and search.
+- **Tasks**: create with linked employee/project records, run assigned work through the configured AI model, save deliverables on each task, advance status, complete, delete, filter and search.
 - **Projects**: create/delete; progress is calculated from each project's tasks.
 - **Approvals**: approve/reject (logged) and submit new requests.
 - **Workflow builder**: add, edit, reorder and remove nodes, save, and **run** (creates one task per step for the named employee).
@@ -64,6 +64,7 @@ For local development without `DATABASE_URL`, the API uses `server/data/db.json`
 
 - `GET /api/health`, `GET /api/overview`, `GET /api/bootstrap`
 - `GET`, `POST`, `PATCH /:id`, `DELETE /:id` for `/api/employees`, `/api/tasks`, `/api/approvals`, `/api/projects` (inputs are validated and whitelisted)
+- `POST /api/tasks/:id/run` executes a task with the assigned employee profile and persists the generated deliverable, timestamps and execution state
 - `POST /api/approvals/:id/decision` with `{ "decision": "approved" | "rejected" }`
 - `GET`/`PUT /api/workflow`, `POST /api/workflow/run`
 - `GET`/`PATCH /api/settings`
@@ -78,7 +79,7 @@ For local development without `DATABASE_URL`, the API uses `server/data/db.json`
 ## Production notes
 
 - There is no login yet. Add authentication, rate limiting and audit logging before exposing write endpoints (including `/api/reset`) to the public internet.
-- Chat only plans and creates tasks; no autonomous actions or external tools are executed.
+- Task execution uses the configured OpenAI-compatible model to generate and persist deliverables. It does not perform external actions (such as editing repositories, sending email, or browsing) because no external tools are connected. Configure `OPENAI_API_KEY` to enable execution; without it, task runs return a clear configuration error.
 - The JSON file is for local development only. Vercel uses Neon PostgreSQL when `DATABASE_URL` is configured.
 
 ## Project structure

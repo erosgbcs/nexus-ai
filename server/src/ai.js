@@ -75,4 +75,36 @@ async function respond(message, db) {
   }
 }
 
-module.exports = { respond, pickAssignee };
+async function executeTask(task, employee) {
+  if (!process.env.OPENAI_API_KEY) {
+    const error = new Error('Task execution requires an AI provider. Configure OPENAI_API_KEY on the server.');
+    error.status = 503;
+    throw error;
+  }
+  const base = (process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '');
+  const system = [
+    `You are ${employee.name}, an AI employee working as ${employee.role} in ${employee.department}.`,
+    employee.instructions ? `Your operating instructions: ${employee.instructions}` : '',
+    'Complete the assigned work as far as possible. Return a useful, self-contained deliverable, not a plan to do it later.',
+    'Be transparent about assumptions, limitations, and anything that requires human access or approval.',
+    'Never claim to have changed external systems, run code, browsed the web, or sent messages unless a tool actually enabled it. No external tools are available.',
+    'Use clear headings and actionable detail where appropriate.'
+  ].filter(Boolean).join('\n');
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const response = await fetch(`${base}/chat/completions`, {
+      method: 'POST', signal: controller.signal,
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
+      body: JSON.stringify({ model: process.env.OPENAI_MODEL || employee.model || 'gpt-4.1-mini', temperature: 0.35, max_tokens: 1400,
+        messages: [{ role: 'system', content: system }, { role: 'user', content: `Task: ${task.title}\nProject: ${task.project || 'General'}\nPriority: ${task.priority}\n\nProduce the actual requested work now.` }] })
+    });
+    if (!response.ok) throw new Error(`AI provider returned ${response.status}.`);
+    const json = await response.json();
+    const result = json.choices?.[0]?.message?.content?.trim();
+    if (!result) throw new Error('AI provider returned an empty task result.');
+    return result;
+  } finally { clearTimeout(timer); }
+}
+
+module.exports = { respond, pickAssignee, executeTask };
