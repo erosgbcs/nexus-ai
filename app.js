@@ -322,8 +322,8 @@ function mountOffice() {
 }
 function renderOffice() {
   return `${heading("Virtual office", "Your AI workforce at work: they sit at their computers, walk, run and talk to each other.")}
-<div class="office-toolbar"><div class="office-live"><span class="live-dot"></span><b>Office is open</b><small>${S.employees.length} employee${S.employees.length === 1 ? "" : "s"}</small></div><div class="office-legend"><span><i class="legend-dot online-dot"></i> Online</span><span><i class="legend-dot working-dot"></i> Working</span><span><i class="legend-dot away-dot"></i> Away</span><span><i class="legend-dot offline-dot"></i> Offline</span></div></div>
-<section class="virtual-office"><div class="office-canvas-wrap"><canvas id="officeCanvas" role="img" aria-label="Animated floor plan of the office showing each AI employee at their desk or moving around"></canvas></div><div class="office-footer"><span>${icon("monitor", 13)} Working employees sit at their computers</span><span>${icon("message-circle", 13)} They chat about real tasks</span><span>${icon("move", 13)} Select an employee to inspect them</span></div></section>
+<div class="office-toolbar"><div class="office-live"><span class="live-dot"></span><div><b>NEXUS HQ · Live simulation</b><small>${S.employees.length} team member${S.employees.length === 1 ? "" : "s"} in your workspace</small></div></div><div class="office-legend"><span><i class="legend-dot online-dot"></i> Online</span><span><i class="legend-dot working-dot"></i> Working</span><span><i class="legend-dot away-dot"></i> Away</span><span><i class="legend-dot offline-dot"></i> Paused</span></div></div>
+<section class="virtual-office"><div class="office-scene-head"><div><b>Company floor</b><small>Characters move, collaborate and respond to office commands.</small></div><span class="scene-live"><i></i> SIMULATION LIVE</span></div><div class="office-canvas-wrap"><canvas id="officeCanvas" role="img" aria-label="Interactive animated office. Select an AI employee to inspect their profile and status."></canvas></div><div class="office-controls" role="group" aria-label="Office commands"><button class="office-command primary" data-office-command="huddle">${icon("users", 15)} Start team huddle</button><button class="office-command" data-office-command="focus">${icon("monitor", 15)} Focus at desks</button><button class="office-command" data-office-command="break">${icon("coffee", 15)} Team break</button><button class="office-command" data-office-command="wander">${icon("footprints", 15)} Resume roaming</button></div><div class="office-footer"><span>${icon("mouse-pointer-2", 13)} Select a character to manage them</span><span>${icon("message-circle", 13)} Characters can talk about assigned tasks</span><span>${icon("zap", 13)} Use commands to coordinate the team</span></div></section>
 <div class="office-bottom-grid"><section class="panel"><div class="panel-head"><div><h3>Who's in the office</h3><p>Select an employee in the office to view their role.</p></div><span class="status online">Open</span></div>${employeeTable(S.employees)}</section><section class="panel"><div class="panel-head"><h3>Office activity</h3></div>${activityItems(5)}</section></div>`;
 }
 
@@ -562,6 +562,13 @@ document.addEventListener("click", async e => {
     const nav = t.closest("[data-page]"); if (nav) { closePopovers(); render(nav.dataset.page); if (nav.dataset.page === "settings") loadAdminUsers(); $("#sidebar").classList.remove("open"); return; }
     const edit = t.closest("[data-edit]"); if (edit) return openEmployeeModal(S.employees.find(x => x.id == edit.dataset.edit));
     if (t.closest("[data-workspace]")) return openWorkspace();
+    const officeCommand = t.closest("[data-office-command]");
+    if (officeCommand) {
+      if (window.NexusOffice) NexusOffice.command(officeCommand.dataset.officeCommand);
+      document.querySelectorAll("[data-office-command]").forEach(b => b.classList.toggle("active", b === officeCommand));
+      toast(({ huddle: "Team huddle started", focus: "Team returning to workstations", break: "Team break started", wander: "Free roaming resumed" })[officeCommand.dataset.officeCommand] || "Office command sent");
+      return;
+    }
     const setSt = t.closest("[data-set-status]");
     if (setSt) {
       const [id, next] = setSt.dataset.setStatus.split(":"); const emp = S.employees.find(x => x.id == id);

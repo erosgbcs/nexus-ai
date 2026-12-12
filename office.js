@@ -221,6 +221,7 @@
   function think(a, dt) {
     if (a.convo) { tickConvo(a, dt); if (a.convo && a.state === "walking") stepMove(a, dt); return; }
     if (a.state === "walking") { stepMove(a, dt); return; }
+    if (a.huddlePending) { a.huddleDelay -= dt; if (a.huddleDelay <= 0) { a.huddlePending = false; if (!a.convo) startTalk(a); } }
     a.timer -= dt;
     const mustSit = a.status === "working" && a.home && a.seat !== a.home;
     if (a.timer <= 0 || mustSit || a.urgent) decide(a);
@@ -396,5 +397,24 @@
   function update(people) { sync(people); }
   function snapshot() { return [...actors.values()].map(a => ({ id: a.id, name: a.name, state: a.state, zone: a.zone, x: Math.round(a.x), y: Math.round(a.y), seated: !!a.seat, talking: !!a.convo })); }
 
-  window.NexusOffice = { mount, update, stop, snapshot, STATUS_COLOR, STATUS_LABEL, _tick: (dt, n = 1) => { for (let i = 0; i < n; i++) { clock += dt; for (const a of actors.values()) think(a, dt); } } };
+  // Commands coordinate the simulated team without changing saved employee settings.
+  function command(type) {
+    const team = [...actors.values()].filter(a => a.status !== "paused");
+    if (!team.length) return false;
+    team.forEach(a => { if (a.convo) endConvo(a); a.bubble = null; a.timer = 36; a.urgent = false; });
+    if (type === "focus") {
+      team.forEach(a => { if (a.home) go(a, seatTarget(a.home), true); else go(a, spotTarget(roomFor(a.department).id, ...pick(roomFor(a.department).stand)), true); });
+    } else if (type === "break") {
+      team.forEach((a, i) => go(a, spotTarget("lounge", ...LOUNGE_SPOTS[i % LOUNGE_SPOTS.length]), false));
+    } else if (type === "huddle") {
+      team.forEach((a, i) => { const col = i % 5, row = Math.floor(i / 5); go(a, spotTarget("lounge", 650 + col * 54, 455 + row * 34), i % 3 === 0); a.timer = 28; });
+      // Once gathered, the normal social simulation starts short pair conversations.
+      team.forEach((a, i) => { a.huddlePending = true; a.huddleDelay = 5 + i * 0.35; });
+    } else if (type === "wander") {
+      team.forEach(a => { a.timer = 0.15 + Math.random() * 1.2; if (a.state !== "walking") a.state = a.seat ? "seated" : "idle"; });
+    } else return false;
+    return true;
+  }
+
+  window.NexusOffice = { mount, update, stop, snapshot, command, STATUS_COLOR, STATUS_LABEL, _tick: (dt, n = 1) => { for (let i = 0; i < n; i++) { clock += dt; for (const a of actors.values()) think(a, dt); } } };
 })();

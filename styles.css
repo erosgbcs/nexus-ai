@@ -149,3 +149,35 @@ button:focus:not(:focus-visible){outline:none}
 
 .workspace-switch{width:100%;text-align:left;color:inherit;font:inherit;cursor:pointer}.workspace-switch:hover{border-color:#3b82f6}.workspace-switch b,.workspace-switch small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:140px}
 .status-switch{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin:10px 0 2px}.status-switch button{border:1px solid var(--nexus-border,#2b3952);background:transparent;color:#9fb0cc;border-radius:7px;padding:6px 2px;font-size:10px;font-weight:600}.status-switch button:hover{border-color:#60a5fa;color:#fff}.status-switch button.active{color:#fff}.status-switch .st-online.active{background:#1f8f6a;border-color:#22d39a}.status-switch .st-working.active{background:#2563eb;border-color:#60a5fa}.status-switch .st-idle.active{background:#a8741b;border-color:#f2a93b}.status-switch .st-paused.active{background:#475169;border-color:#9aa5b8}
+
+/* Workspace switcher refresh */
+.workspace-switch{position:relative;min-height:76px;gap:13px;padding:13px 14px;margin:2px 0 24px;border-radius:15px;background:linear-gradient(145deg,#1b2940 0%,#151f30 100%);border:1px solid #34445d;box-shadow:0 8px 22px #02081735,inset 0 1px #ffffff0b;transition:border-color .2s,transform .2s,box-shadow .2s}
+.workspace-switch:hover{border-color:#4b8df4;transform:translateY(-1px);box-shadow:0 10px 26px #02081755,0 0 0 1px #3b82f622}
+.workspace-icon{position:relative;flex:0 0 43px;width:43px;height:43px;border-radius:13px;background:linear-gradient(145deg,#347cf5,#1d55cf);box-shadow:0 5px 14px #2563eb44;color:#fff;font:700 20px "Space Grotesk"}
+.workspace-icon:after{content:"";position:absolute;right:-2px;bottom:-2px;width:9px;height:9px;border:2px solid #192536;border-radius:50%;background:#35d39a}
+.workspace-switch div:nth-child(2){min-width:0;display:grid;gap:5px}
+.workspace-switch b{font:600 13px "Space Grotesk";color:#f1f5ff;max-width:145px}
+.workspace-switch small{font-size:10px;letter-spacing:.2px;color:#9cabc2;max-width:145px}
+.workspace-switch>svg{width:17px;height:17px;flex:0 0 17px;color:#9fb3d0;transition:transform .2s}
+.workspace-switch:hover>svg{color:#bfdbfe;transform:translateY(2px)}
+
+/* Virtual office command center */
+.virtual-office{padding:13px;background:linear-gradient(145deg,#141f31,#101827);border-color:#2b3b55;box-shadow:0 15px 35px #02081725,inset 0 1px #ffffff08}
+.office-scene-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:2px 3px 12px}
+.office-scene-head b{display:block;font:600 13px "Space Grotesk";color:#eaf1ff}
+.office-scene-head small{display:block;margin-top:4px;color:#8798b4;font-size:10px;line-height:1.45}
+.scene-live{display:inline-flex;align-items:center;gap:7px;padding:6px 9px;border:1px solid #1d5b4b;background:#10372f;border-radius:30px;color:#7ce2bc;font-size:8px;font-weight:800;letter-spacing:1px;white-space:nowrap}
+.scene-live i{width:6px;height:6px;border-radius:50%;background:#36d399;box-shadow:0 0 9px #36d399;animation:officePulse 1.6s infinite}
+@keyframes officePulse{50%{opacity:.45;box-shadow:0 0 2px #36d399}}
+.office-canvas-wrap{border:1px solid #34445f;border-radius:11px;background:#0b1220;box-shadow:inset 0 0 35px #0005}
+.office-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:12px 1px 2px}
+.office-command{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:35px;padding:8px 11px;border:1px solid #34445c;border-radius:9px;background:#1a2639;color:#c4d0e4;font-size:10px;font-weight:600;transition:background .18s,border-color .18s,color .18s,transform .18s}
+.office-command svg{width:15px;height:15px;color:#91baff}
+.office-command:hover{background:#23344d;border-color:#5685c5;color:#fff;transform:translateY(-1px)}
+.office-command.primary,.office-command.active{background:#1d4f91;border-color:#347de0;color:#fff;box-shadow:0 4px 14px #2563eb25}
+.office-command.primary svg,.office-command.active svg{color:#dbeafe}
+.office-footer{padding:12px 3px 1px;color:#92a2bb;font-size:9px}
+.office-footer svg{color:#83aef1}
+@media(max-width:760px){.workspace-switch{margin-bottom:18px}.office-scene-head{align-items:flex-start}.office-controls{display:grid;grid-template-columns:1fr 1fr}.office-command{width:100%;font-size:10px;padding:8px 6px}.office-footer{justify-content:flex-start;gap:8px 15px}}
+@media(max-width:390px){.office-controls{grid-template-columns:1fr}.scene-live{font-size:7px;padding:5px 7px}}
+@media(prefers-reduced-motion:reduce){.scene-live i{animation:none}.workspace-switch,.office-command{transition:none}}
