@@ -1,6 +1,6 @@
 const express = require('express');
 const crypto = require('node:crypto');
-const { readStore, updateStore, writeStore, pingStore, getSeed } = require('./store');
+const { readStore, updateStore, writeStore, pingStore, getSeed, findUser, addArtifact, listArtifacts, getArtifact } = require('./store');
 const { rateLimit } = require('./ratelimit');
 const { respond, executeTask, PROVIDERS } = require('./ai');
 const { ADMIN_EMAIL, burnPasswordCheck, makePasswordHash, verifyPassword, signToken, verifyToken, encryptSecret, decryptSecret } = require('./security');
@@ -31,14 +31,30 @@ const authRequired = wrap(async (req, res, next) => {
   const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
   const session = verifyToken(token);
   if (!session) return res.status(401).json({ error: 'Please sign in again.' });
-  const db = await readStore();
-  const user = db.users.find(item => item.id === session.sub && item.email === session.email);
-  if (!user) return res.status(401).json({ error: 'Account no longer exists.' });
-  if (user.sessionsValidAfter && (session.iat || 0) * 1000 < user.sessionsValidAfter) return res.status(401).json({ error: 'Please sign in again.' });
+  const user = await findUser(session.sub);
+  if (!user || user.email !== session.email) return res.status(401).json({ error: 'Account no longer exists.' });
+  // Compare in milliseconds against the exact issue time, so signing in again right after signing out works.
+  if (user.sessionsValidAfter && session.issuedAtMs < user.sessionsValidAfter) return res.status(401).json({ error: 'Please sign in again.' });
   req.user = { id: user.id, email: user.email, name: user.name, role: user.role };
   next();
 });
 const adminOnly = (req, res, next) => req.user?.role === 'admin' && req.user.email === ADMIN_EMAIL ? next() : res.status(403).json({ error: 'Only the designated administrator can perform this action.' });
+// Regular accounts can read the workspace and manage tasks. Everything that changes the team, settings
+// or deletes data is administrator-only, and so is anything that spends AI credits or calls outside
+// services (set ALLOW_USER_AI=true to let regular accounts use the AI features as well).
+const aiAccess = (req, res, next) => (req.user?.role === 'admin' || process.env.ALLOW_USER_AI === 'true') ? next() : res.status(403).json({ error: 'Only the administrator can use AI features on this workspace.' });
+const adminWrite = (req, res, next) => req.user?.role === 'admin' ? next() : res.status(403).json({ error: 'Only the administrator can do this.' });
+
+// A function that is killed mid-run (timeout, crash) can never write its own failure, so anything
+// still "running" after this long is marked failed and can be started again.
+const STALE_RUN_MS = 3 * 60_000;
+function failStaleRuns(db) {
+  const cutoff = Date.now() - STALE_RUN_MS;
+  let changed = false;
+  for (const task of db.tasks) if (task.executionStatus === 'running' && (Date.parse(task.startedAt) || 0) < cutoff) { task.executionStatus = 'failed'; task.executionError = 'The run was interrupted. Try again.'; if (task.status === 'in-progress') task.status = 'pending'; changed = true; }
+  for (const run of db.agentRuns) if (run.status === 'running' && (Date.parse(run.updatedAt) || 0) < cutoff) { run.status = 'failed'; run.error = 'The run was interrupted before it finished.'; changed = true; }
+  return changed;
+}
 async function ensureAdmin() {
   const password = process.env.ADMIN_PASSWORD;
   if (!password || password.length < 12) throw Object.assign(new Error('Set ADMIN_PASSWORD to a strong password of at least 12 characters before signing in as admin.'), { status: 503 });
@@ -121,7 +137,7 @@ router.delete('/admin/ai-keys/:provider', adminOnly, wrap(async (req, res) => {
   res.json({ provider: req.params.provider, configured: false });
 }));
 router.get('/admin/audit', adminOnly, wrap(async (_req, res) => res.json((await readStore()).audit.slice(0, 100))));
-router.get('/ai/models/:provider', aiLimiter, wrap(async (req, res) => {
+router.get('/ai/models/:provider', aiAccess, aiLimiter, wrap(async (req, res) => {
   const provider = PROVIDERS[req.params.provider];
   if (!provider) throw bad('Unsupported AI provider.');
   const db = await readStore();
@@ -160,7 +176,7 @@ const schemas = {
   tasks: {
     create(b) {
       if (!text(b.title)) throw bad('title is required.');
-      return { title: text(b.title, 200), project: text(b.project, 80) || 'General', assignee: text(b.assignee, 60) || 'Maya', status: TASK_STATUS.includes(b.status) ? b.status : 'pending', priority: PRIORITY.includes(b.priority) ? b.priority : 'Medium' };
+      return { title: text(b.title, 200), project: text(b.project, 80) || 'General', assignee: text(b.assignee, 60) || 'Unassigned', status: TASK_STATUS.includes(b.status) ? b.status : 'pending', priority: PRIORITY.includes(b.priority) ? b.priority : 'Medium' };
     },
     patch(b) {
       const out = {};
@@ -173,7 +189,7 @@ const schemas = {
   approvals: {
     create(b) {
       if (!text(b.title)) throw bad('title is required.');
-      return { title: text(b.title, 200), detail: text(b.detail, 600), owner: text(b.owner, 60) || 'Maya', type: text(b.type, 60) || 'General' };
+      return { title: text(b.title, 200), detail: text(b.detail, 600), owner: text(b.owner, 60) || 'Team', type: text(b.type, 60) || 'General' };
     },
     patch(b) { const out = {}; for (const k of ['title', 'detail', 'owner', 'type']) if (k in b) out[k] = text(b[k], 600); return out; }
   },
@@ -204,21 +220,23 @@ router.get('/overview', wrap(async (_req, res) => {
 
 // Everything the dashboard needs in one request.
 router.get('/bootstrap', wrap(async (_req, res) => {
-  const db = await readStore();
-  res.json({ user: _req.user, employees: db.employees, tasks: db.tasks, approvals: db.approvals, projects: db.projects, activity: db.activity, workflow: db.workflow, settings: db.settings, chat: db.chat.slice(-50), agentRuns: (db.agentRuns || []).slice(0, 20).map(r => ({ id:r.id, title:r.title, status:r.status, createdAt:r.createdAt, updatedAt:r.updatedAt, steps:r.steps, approvalId:r.approvalId, artifactId:r.artifactId, error:r.error })), artifacts: (db.artifacts || []).map(a => ({ id:a.id, name:a.name, size:a.size, createdAt:a.createdAt })), aiProvider: Object.keys(PROVIDERS).find(p => process.env[PROVIDERS[p].key]) || 'built-in', aiProviders: Object.fromEntries(Object.entries(PROVIDERS).map(([key, value]) => [key, { configured: Boolean(db.aiKeys?.[key] || process.env[value.key]), models: value.models }])) });
+  let db = await readStore();
+  if (failStaleRuns(db)) { await updateStore(failStaleRuns); db = await readStore(); }
+  const artifacts = (await listArtifacts()).filter(a => _req.user.role === 'admin' || a.createdBy === _req.user.email);
+  res.json({ user: _req.user, employees: db.employees, tasks: db.tasks, approvals: db.approvals, projects: db.projects, activity: db.activity, workflow: db.workflow, settings: db.settings, chat: db.chat.slice(-50), agentRuns: (db.agentRuns || []).slice(0, 20).map(r => ({ id:r.id, title:r.title, status:r.status, createdAt:r.createdAt, updatedAt:r.updatedAt, steps:r.steps, approvalId:r.approvalId, artifactId:r.artifactId, error:r.error })), artifacts: artifacts.map(a => ({ id:a.id, name:a.name, size:a.size, createdAt:a.createdAt })), aiProvider: Object.keys(PROVIDERS).find(p => process.env[PROVIDERS[p].key]) || 'built-in', aiProviders: Object.fromEntries(Object.entries(PROVIDERS).map(([key, value]) => [key, { configured: Boolean(db.aiKeys?.[key] || process.env[value.key]), models: value.models }])) });
 }));
 
 for (const [collection, schema] of Object.entries(schemas)) {
   router.get(`/${collection}`, wrap(async (_req, res) => res.json((await readStore())[collection])));
 
-  router.post(`/${collection}`, wrap(async (req, res) => {
+  router.post(`/${collection}`, ...(collection === 'tasks' || collection === 'approvals' ? [] : [adminWrite]), wrap(async (req, res) => {
     const clean = schema.create(req.body || {});
     const created = await updateStore(db => {
       const record = { id: nextId(db[collection]), ...clean };
       if (collection === 'tasks') {
         const employee = db.employees.find(e => e.name === record.assignee);
         const project = db.projects.find(p => p.name === record.project);
-        if (record.assignee && !employee) throw bad(`Unknown assignee: ${record.assignee}`);
+        if (record.assignee && record.assignee !== 'Unassigned' && !employee) throw bad(`Unknown assignee: ${record.assignee}`);
         if (record.project && record.project !== 'General' && !project) throw bad(`Unknown project: ${record.project}`);
         record.assigneeId = employee?.id ?? null;
         record.projectId = project?.id ?? null;
@@ -232,7 +250,7 @@ for (const [collection, schema] of Object.entries(schemas)) {
     res.status(201).json(created);
   }));
 
-  router.patch(`/${collection}/:id`, wrap(async (req, res) => {
+  router.patch(`/${collection}/:id`, ...(collection === 'tasks' ? [] : [adminWrite]), wrap(async (req, res) => {
     const id = Number(req.params.id);
     const clean = schema.patch(req.body || {});
     const updated = await updateStore(db => {
@@ -243,8 +261,8 @@ for (const [collection, schema] of Object.entries(schemas)) {
       if (collection === 'tasks') {
         if ('assignee' in clean) {
           const employee = db.employees.find(e => e.name === clean.assignee);
-          if (!employee) throw bad(`Unknown assignee: ${clean.assignee}`);
-          item.assigneeId = employee.id;
+          if (!employee && clean.assignee !== 'Unassigned') throw bad(`Unknown assignee: ${clean.assignee}`);
+          item.assigneeId = employee ? employee.id : null;
         }
         if ('project' in clean) {
           const project = db.projects.find(p => p.name === clean.project);
@@ -262,7 +280,7 @@ for (const [collection, schema] of Object.entries(schemas)) {
     res.json(updated);
   }));
 
-  router.delete(`/${collection}/:id`, wrap(async (req, res) => {
+  router.delete(`/${collection}/:id`, adminWrite, wrap(async (req, res) => {
     const id = Number(req.params.id);
     const removed = await updateStore(db => {
       const index = db[collection].findIndex(item => item.id === id);
@@ -278,9 +296,10 @@ for (const [collection, schema] of Object.entries(schemas)) {
 }
 
 // Execute assigned work with the configured model and persist the deliverable on the task.
-router.post('/tasks/:id/run', aiLimiter, wrap(async (req, res) => {
+router.post('/tasks/:id/run', aiAccess, aiLimiter, wrap(async (req, res) => {
   const id = Number(req.params.id);
   const started = await updateStore(db => {
+    failStaleRuns(db);
     const task = db.tasks.find(t => t.id === id);
     if (!task) return { error: 'Task not found.', status: 404 };
     if (task.executionStatus === 'running') return { error: 'This task is already running.', status: 409 };
@@ -317,7 +336,7 @@ router.post('/tasks/:id/run', aiLimiter, wrap(async (req, res) => {
 }));
 
 // Approving or rejecting records a decision, logs it and removes the request.
-router.post('/approvals/:id/decision', wrap(async (req, res) => {
+router.post('/approvals/:id/decision', adminWrite, wrap(async (req, res) => {
   const id = Number(req.params.id);
   const decision = req.body?.decision;
   if (!['approved', 'rejected'].includes(decision)) throw bad('decision must be "approved" or "rejected".');
@@ -343,7 +362,7 @@ router.post('/activity', wrap(async (req, res) => {
 }));
 
 router.get('/workflow', wrap(async (_req, res) => res.json((await readStore()).workflow)));
-router.put('/workflow', wrap(async (req, res) => {
+router.put('/workflow', adminWrite, wrap(async (req, res) => {
   const nodes = req.body?.nodes;
   if (!Array.isArray(nodes) || nodes.length < 2 || nodes.length > 30) throw bad('A workflow needs between 2 and 30 nodes.');
   const clean = nodes.map((n, i) => ({ id: i + 1, type: i === 0 ? 'start' : i === nodes.length - 1 ? 'end' : 'step', title: text(n.title, 80) || `Step ${i + 1}`, detail: text(n.detail, 160) }));
@@ -357,7 +376,7 @@ router.post('/workflow/run', wrap(async (_req, res) => {
     const steps = db.workflow.nodes.filter(n => n.type === 'step');
     const tasks = steps.map((n, i) => {
       const owner = db.employees.find(e => n.title.toLowerCase().includes(e.name.toLowerCase()));
-      const task = { id: nextId(db.tasks) + i, title: `${db.workflow.name}: ${n.detail || n.title}`, project: 'Workflow runs', assignee: owner ? owner.name : 'Maya', status: i === 0 ? 'in-progress' : 'pending', priority: 'Medium' };
+      const task = { id: nextId(db.tasks) + i, title: `${db.workflow.name}: ${n.detail || n.title}`, project: 'Workflow runs', assignee: owner ? owner.name : 'Unassigned', status: i === 0 ? 'in-progress' : 'pending', priority: 'Medium' };
       return task;
     });
     db.tasks.push(...tasks);
@@ -368,7 +387,7 @@ router.post('/workflow/run', wrap(async (_req, res) => {
 }));
 
 router.get('/settings', wrap(async (_req, res) => res.json((await readStore()).settings)));
-router.patch('/settings', wrap(async (req, res) => {
+router.patch('/settings', adminWrite, wrap(async (req, res) => {
   const allowed = ['autoAssign', 'requireApproval', 'notifications', 'parallel'];
   const settings = await updateStore(db => {
     for (const k of allowed) if (typeof req.body?.[k] === 'boolean') db.settings[k] = req.body[k];
@@ -378,7 +397,7 @@ router.patch('/settings', wrap(async (req, res) => {
 }));
 
 router.get('/chat', wrap(async (_req, res) => res.json((await readStore()).chat.slice(-50))));
-router.post('/chat', aiLimiter, wrap(async (req, res) => {
+router.post('/chat', aiAccess, aiLimiter, wrap(async (req, res) => {
   const message = text(req.body?.message, 2000);
   if (!message) throw bad('message is required.');
   const db = await readStore();
@@ -404,25 +423,26 @@ router.post('/chat', aiLimiter, wrap(async (req, res) => {
 
 
 // Autonomous developer: the model produces a bounded project file set, which is packaged for download.
-router.post('/developer/build', aiLimiter, wrap(async (req, res) => {
+router.post('/developer/build', aiAccess, aiLimiter, wrap(async (req, res) => {
   const prompt = text(req.body?.prompt, 5000);
   if (!prompt) throw bad('Describe the project you want built.');
   const db = await readStore();
   const project = await buildProject(db, { provider: req.body?.provider, model: req.body?.model }, prompt);
   const zip = makeZip(project.files);
-  const artifact = { id: crypto.randomUUID(), name: `${project.projectName}.zip`, mimeType: 'application/zip', size: zip.length, contentBase64: zip.toString('base64'), createdAt: new Date().toISOString(), description: project.notes };
-  await updateStore(store => { store.artifacts.unshift(artifact); store.artifacts = store.artifacts.slice(0, 20); logActivity(store, 'code', 'AI developer generated a project', artifact.name); auditEntry(store, req, 'developer.build', artifact.name); });
+  const artifact = { id: crypto.randomUUID(), name: `${project.projectName}.zip`, mimeType: 'application/zip', size: zip.length, contentBase64: zip.toString('base64'), createdAt: new Date().toISOString(), description: project.notes, createdBy: req.user.email };
+  await addArtifact(artifact);
+  await updateStore(store => { logActivity(store, 'code', 'AI developer generated a project', artifact.name); auditEntry(store, req, 'developer.build', artifact.name); });
   res.status(201).json({ artifact: { id: artifact.id, name: artifact.name, size: artifact.size, createdAt: artifact.createdAt }, files: project.files.map(f => f.path), notes: project.notes, provider: project.provider, model: project.model });
 }));
 
 // All code execution is delegated to the remote Piston sandbox; source is never eval'd in this server.
-router.post('/developer/execute', aiLimiter, wrap(async (req, res) => {
+router.post('/developer/execute', aiAccess, aiLimiter, wrap(async (req, res) => {
   const result = await runSandbox(text(req.body?.language, 20), req.body?.code, req.body?.stdin || '');
   await updateStore(db => { logActivity(db, 'terminal', `Sandbox executed ${result.language} code`, `Exit code: ${result.code}`); auditEntry(db, req, 'developer.execute', result.language); });
   res.json(result);
 }));
 
-router.post('/research/search', aiLimiter, wrap(async (req, res) => {
+router.post('/research/search', aiAccess, aiLimiter, wrap(async (req, res) => {
   const query = text(req.body?.query, 500);
   if (!query) throw bad('Enter a research question.');
   const result = await searchWeb(query);
@@ -431,12 +451,13 @@ router.post('/research/search', aiLimiter, wrap(async (req, res) => {
 }));
 
 // Sequential multi-agent delegation with durable progress records and a final human-review gate.
-router.post('/agents/run', aiLimiter, wrap(async (req, res) => {
+router.post('/agents/run', aiAccess, aiLimiter, wrap(async (req, res) => {
   const title = text(req.body?.title, 180) || 'AI team assignment';
   const brief = text(req.body?.brief, 4000);
   const ids = Array.isArray(req.body?.employeeIds) ? req.body.employeeIds.slice(0, 3).map(Number) : [];
   if (!brief) throw bad('Describe the work for the AI team.');
   const initial = await updateStore(db => {
+    failStaleRuns(db);
     const selected = ids.length ? db.employees.filter(e => ids.includes(e.id) && e.status !== 'paused') : db.employees.filter(e => e.name !== 'Maya' && e.status !== 'paused').slice(0, 3);
     if (!selected.length) throw bad('Select at least one active AI employee.');
     const run = { id: crypto.randomUUID(), title, brief, status: 'running', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), steps: selected.map(e => ({ employeeId: e.id, employee: e.name, role: e.role, status: 'queued', result: '' })) };
@@ -444,6 +465,7 @@ router.post('/agents/run', aiLimiter, wrap(async (req, res) => {
     return { run, employees: selected };
   });
   let previous = '';
+  let pendingArtifact = null;
   try {
     for (let i = 0; i < initial.employees.length; i++) {
       const employee = initial.employees[i];
@@ -459,11 +481,12 @@ router.post('/agents/run', aiLimiter, wrap(async (req, res) => {
     const final = await updateStore(db => {
       const r = db.agentRuns.find(x => x.id === initial.run.id); r.status = db.settings.requireApproval ? 'awaiting_approval' : 'completed'; r.updatedAt = new Date().toISOString();
       const report = `# ${r.title}\n\n${r.steps.map(s => `## ${s.employee} — ${s.role}\n\n${s.result}`).join('\n\n')}`;
-      const artifact = { id: crypto.randomUUID(), name: `${r.title.replace(/[^a-z0-9-_]/gi, '-').slice(0, 45) || 'team-report'}.md`, mimeType: 'text/markdown', size: Buffer.byteLength(report), contentBase64: Buffer.from(report).toString('base64'), createdAt: new Date().toISOString() };
-      db.artifacts.unshift(artifact); db.artifacts = db.artifacts.slice(0, 20); r.artifactId = artifact.id;
+      const artifact = { id: crypto.randomUUID(), name: `${r.title.replace(/[^a-z0-9-_]/gi, '-').slice(0, 45) || 'team-report'}.md`, mimeType: 'text/markdown', size: Buffer.byteLength(report), contentBase64: Buffer.from(report).toString('base64'), createdAt: new Date().toISOString(), createdBy: req.user.email };
+      pendingArtifact = artifact; r.artifactId = artifact.id;
       if (db.settings.requireApproval) { const approval = { id: nextId(db.approvals), title: `Review AI team deliverable: ${r.title}`, detail: `All ${r.steps.length} agent steps completed. Review the generated report before accepting it.`, owner: 'Maya', type: 'AI deliverable', runId: r.id, artifactId: artifact.id }; db.approvals.unshift(approval); r.approvalId = approval.id; }
       logActivity(db, 'check', 'Multi-agent run finished', r.title); return { ...r, artifact: { id: artifact.id, name: artifact.name, size: artifact.size } };
     });
+    if (pendingArtifact) await addArtifact(pendingArtifact);
     res.status(201).json(final);
   } catch (error) {
     await updateStore(db => { const r = db.agentRuns.find(x => x.id === initial.run.id); if (r) { r.status = 'failed'; r.error = text(error.message, 500); r.updatedAt = new Date().toISOString(); } logActivity(db, 'alert-circle', 'Multi-agent run failed', title); });
@@ -471,10 +494,11 @@ router.post('/agents/run', aiLimiter, wrap(async (req, res) => {
   }
 }));
 router.get('/agents/runs', wrap(async (_req, res) => res.json((await readStore()).agentRuns || [])));
-router.get('/artifacts', wrap(async (_req, res) => res.json((await readStore()).artifacts.map(a => ({ id:a.id, name:a.name, size:a.size, mimeType:a.mimeType, createdAt:a.createdAt })))));
+const canSeeArtifact = (req, a) => req.user.role === 'admin' || a.createdBy === req.user.email;
+router.get('/artifacts', wrap(async (req, res) => res.json((await listArtifacts()).filter(a => canSeeArtifact(req, a)).map(a => ({ id:a.id, name:a.name, size:a.size, mimeType:a.mimeType, createdAt:a.createdAt })))));
 router.get('/artifacts/:id/download', wrap(async (req, res) => {
-  const artifact = (await readStore()).artifacts.find(a => a.id === req.params.id);
-  if (!artifact) return res.status(404).json({ error: 'Artifact not found.' });
+  const artifact = await getArtifact(req.params.id);
+  if (!artifact || !canSeeArtifact(req, artifact)) return res.status(404).json({ error: 'Artifact not found.' });
   const data = Buffer.from(artifact.contentBase64, 'base64');
   res.setHeader('Content-Type', artifact.mimeType || 'application/octet-stream');
   res.setHeader('Content-Disposition', `attachment; filename="${artifact.name.replace(/["\\\r\n]/g, '_')}"`);

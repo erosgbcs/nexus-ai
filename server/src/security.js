@@ -37,7 +37,7 @@ async function verifyPassword(password, stored) {
 
 function signToken(user) {
   const now = Math.floor(Date.now() / 1000);
-  const payload = Buffer.from(JSON.stringify({ sub: user.id, email: user.email, iat: now, exp: now + TOKEN_TTL_SECONDS })).toString('base64url');
+  const payload = Buffer.from(JSON.stringify({ sub: user.id, email: user.email, iat: now, ims: Date.now(), exp: now + TOKEN_TTL_SECONDS })).toString('base64url');
   const signature = crypto.createHmac('sha256', requiredSecret('SESSION_SECRET')).update(payload).digest('base64url');
   return `${payload}.${signature}`;
 }
@@ -53,7 +53,7 @@ function verifyToken(token) {
     const payload = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'));
     const now = Math.floor(Date.now() / 1000);
     if (!payload.sub || !payload.email || !Number.isInteger(payload.exp) || payload.exp <= now || payload.iat > now + 60) return null;
-    return { sub: String(payload.sub), email: String(payload.email).toLowerCase(), iat: payload.iat };
+    return { sub: String(payload.sub), email: String(payload.email).toLowerCase(), iat: payload.iat, issuedAtMs: Number.isFinite(payload.ims) ? payload.ims : payload.iat * 1000 };
   } catch (_) { return null; }
 }
 
