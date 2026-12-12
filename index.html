@@ -27,7 +27,7 @@
   <div class="app-shell">
     <aside class="sidebar" id="sidebar">
       <div class="brand"><div class="brand-mark"><img src="/logo-mark.png" alt="" width="40" height="40"></div><div><b>NEXUS <span>AI</span></b><small>WORKFORCE OS</small></div></div>
-      <div class="workspace-switch"><div class="workspace-icon">N</div><div><b>Nexus Workspace</b><small>Workforce OS</small></div><i data-lucide="chevrons-up-down"></i></div>
+      <button type="button" class="workspace-switch" data-workspace aria-label="Workspace settings"><div class="workspace-icon" id="workspaceInitial">N</div><div><b id="workspaceName">Nexus Workspace</b><small id="workspaceTagline">Workforce OS</small></div><i data-lucide="chevrons-up-down"></i></button>
       <nav class="nav">
         <p class="nav-label">WORKSPACE</p>
         <button class="nav-link active" data-page="dashboard"><i data-lucide="layout-dashboard"></i>Dashboard</button>
@@ -69,7 +69,7 @@
         <input type="hidden" id="employeeId">
         <label>Employee name<input id="employeeName" required placeholder="e.g. Alex"></label>
         <label>Job title<input id="employeeRole" required placeholder="e.g. Senior Developer"></label>
-        <div class="form-row"><label>Department<select id="employeeDepartment"><option>Development</option><option>Design</option><option>Research</option><option>Quality Assurance</option><option>Marketing</option><option>Operations</option></select></label><label>AI model<select id="employeeModel"><option>GPT-4.1</option><option>GPT-4.1 mini</option><option>Custom provider</option></select></label></div>
+        <div class="form-row"><label>Department<select id="employeeDepartment"><option>Development</option><option>Design</option><option>Research</option><option>Quality Assurance</option><option>Marketing</option><option>Operations</option></select></label><label>AI model<select id="employeeModel"><option value="">Workspace default (set in Settings)</option></select><small id="employeeModelHint" class="muted" style="font-size:10px"></small></label></div>
         <label>Employee instructions<textarea id="employeeInstructions" rows="3" placeholder="Describe this employee's responsibilities..."></textarea></label>
         <div class="modal-actions"><button type="button" class="btn danger-outline" id="deleteEmployee" style="display:none;margin-right:auto">Delete</button><button type="button" class="btn secondary" id="cancelModal">Cancel</button><button class="btn primary" type="submit">Save employee</button></div>
       </form>

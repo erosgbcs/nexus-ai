@@ -146,3 +146,6 @@ body.auth-locked > :not(#authLayer) { visibility: hidden !important; }
 .auth-legal{margin:14px 0 0;font-size:11px;color:#8a98b2;text-align:center}
 :focus-visible{outline:2px solid #22d3ee;outline-offset:2px}
 button:focus:not(:focus-visible){outline:none}
+
+.workspace-switch{width:100%;text-align:left;color:inherit;font:inherit;cursor:pointer}.workspace-switch:hover{border-color:#3b82f6}.workspace-switch b,.workspace-switch small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:140px}
+.status-switch{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin:10px 0 2px}.status-switch button{border:1px solid var(--nexus-border,#2b3952);background:transparent;color:#9fb0cc;border-radius:7px;padding:6px 2px;font-size:10px;font-weight:600}.status-switch button:hover{border-color:#60a5fa;color:#fff}.status-switch button.active{color:#fff}.status-switch .st-online.active{background:#1f8f6a;border-color:#22d39a}.status-switch .st-working.active{background:#2563eb;border-color:#60a5fa}.status-switch .st-idle.active{background:#a8741b;border-color:#f2a93b}.status-switch .st-paused.active{background:#475169;border-color:#9aa5b8}

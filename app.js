@@ -35,6 +35,20 @@ let S = seedState();
 S.online = false;
 S.provider = "built-in";
 S.aiProviders = {};
+const PROVIDER_NAMES = { openai: "OpenAI", groq: "Groq", gemini: "Google Gemini" };
+// Loads each connected provider's real model list with the keys saved in Settings.
+async function loadModels(force = false) {
+  try {
+    const data = await api(`/ai/models${force ? "?refresh=1" : ""}`);
+    for (const [name, v] of Object.entries(data.providers || {})) S.aiProviders[name] = { ...(S.aiProviders[name] || {}), configured: v.configured, models: v.models || [], error: v.error || "", live: true };
+    const sel = S.aiSelection || {}, current = S.aiProviders[sel.provider];
+    if (!current?.models?.includes(sel.model)) {
+      const ready = current?.models?.length ? sel.provider : Object.keys(S.aiProviders).find(k => S.aiProviders[k].models?.length);
+      if (ready) { const list = S.aiProviders[ready].models; S.aiSelection = { provider: ready, model: list.includes(PROVIDER_DEFAULT[ready]) ? PROVIDER_DEFAULT[ready] : list[0] }; persist(); }
+    }
+  } catch (_) { /* keep whatever the page already has */ }
+}
+const PROVIDER_DEFAULT = { openai: "gpt-4.1-mini", groq: "llama-3.3-70b-versatile", gemini: "gemini-2.5-flash" };
 S.aiSelection = { provider: "openai", model: "gpt-4.1-mini" };
 S.theme = "dark";
 let currentPage = "dashboard";
@@ -224,8 +238,12 @@ function employeeFilterList() {
   const q = empQuery.toLowerCase();
   return S.employees.filter(e => (empFilter === "all" || (empFilter === "online" ? e.status === "online" : e.status === empFilter)) && (`${e.name} ${e.role} ${e.department}`).toLowerCase().includes(q));
 }
+const STATUS_CHOICES = [["online", "Online"], ["working", "Working"], ["idle", "Idle"], ["paused", "Paused"]];
+const modelLabel = e => (e.model ? `${e.provider ? e.provider + " · " : ""}${e.model}` : "Workspace default model");
+// One-click status buttons (administrators only, because the server rejects anyone else).
+const statusControls = e => currentUser?.role === "admin" ? `<div class="status-switch" role="group" aria-label="Set status for ${esc(e.name)}">${STATUS_CHOICES.map(([key, label]) => `<button type="button" class="${e.status === key ? "active " : ""}st-${key}" data-set-status="${e.id}:${key}" aria-pressed="${e.status === key}">${label}</button>`).join("")}</div>` : "";
 function employeeCards(list) {
-  return list.map(e => `<article class="employee-card"><div class="employee-card-top">${avatar(e.name)}<div><h3>${esc(e.name)}</h3><p>${esc(e.role)}</p></div><button class="card-more" title="Edit" data-edit="${e.id}" aria-label="Edit ${esc(e.name)}">${icon("ellipsis")}</button></div><p class="card-desc">${esc(e.instructions || "AI employee ready to receive assigned tasks.")}</p><div style="display:flex;justify-content:space-between;align-items:center"><span class="muted" style="font-size:9px">${esc(e.department)}</span>${status(e.status)}</div><div class="card-footer"><small>${esc(e.model)} · ${e.tasks} tasks</small><div class="mini-actions"><button title="Edit" data-edit="${e.id}" aria-label="Edit ${esc(e.name)}">${icon("pencil")}</button><button title="Pause or activate" data-toggle="${e.id}" aria-label="${e.status === "paused" ? "Activate" : "Pause"} ${esc(e.name)}">${icon(e.status === "paused" ? "play" : "pause")}</button></div></div></article>`).join("") || `<div class="empty-state"><b>No employees found</b><span>Try a different filter or search.</span></div>`;
+  return list.map(e => `<article class="employee-card"><div class="employee-card-top">${avatar(e.name)}<div><h3>${esc(e.name)}</h3><p>${esc(e.role)}</p></div><button class="card-more" title="Edit" data-edit="${e.id}" aria-label="Edit ${esc(e.name)}">${icon("ellipsis")}</button></div><p class="card-desc">${esc(e.instructions || "AI employee ready to receive assigned tasks.")}</p><div style="display:flex;justify-content:space-between;align-items:center"><span class="muted" style="font-size:9px">${esc(e.department)}</span>${status(e.status)}</div>${statusControls(e)}<div class="card-footer"><small>${esc(modelLabel(e))} · ${e.tasks} tasks</small><div class="mini-actions"><button title="Edit" data-edit="${e.id}" aria-label="Edit ${esc(e.name)}">${icon("pencil")}</button><button title="Pause or activate" data-toggle="${e.id}" aria-label="${e.status === "paused" ? "Activate" : "Pause"} ${esc(e.name)}">${icon(e.status === "paused" ? "play" : "pause")}</button></div></div></article>`).join("") || `<div class="empty-state"><b>No employees found</b><span>Try a different filter or search.</span></div>`;
 }
 function renderEmployees() {
   const chip = (key, label) => `<button class="btn secondary chip ${empFilter === key ? "active" : ""}" data-filter="${key}">${label}</button>`;
@@ -286,8 +304,8 @@ function renderAdminPanels() {
 function renderSettings() {
   const row = (key, label, sub) => `<div class="setting-row"><span>${label}<small>${sub}</small></span><input type="checkbox" class="toggle" data-setting="${key}" ${S.settings[key] ? "checked" : ""}></div>`;
   const providerOptions = [{id:"openai",name:"OpenAI"},{id:"groq",name:"Groq"},{id:"gemini",name:"Google Gemini"}];
-  const provider = S.aiSelection?.provider || "openai", models = S.aiProviders?.[provider]?.models || ({openai:["gpt-4.1-mini","gpt-4.1","gpt-4o-mini"],groq:["llama-3.3-70b-versatile","llama-3.1-8b-instant","openai/gpt-oss-120b"],gemini:["gemini-2.5-flash","gemini-2.5-pro","gemini-2.0-flash"]}[provider]);
-  return `${heading("Settings", "Configure your workspace, AI engine and appearance.")}<div class="settings-grid"><section class="panel"><div class="panel-head"><h3>Company preferences</h3></div>${row("autoAssign", "Automatic task assignment", "Maya turns Command Center requests into tasks.")}${row("requireApproval", "Require CEO approval for external actions", "Pause sensitive actions until approved.")}${row("notifications", "Real-time notifications", "Show approvals and activity in the notification bell.")}${row("parallel", "Allow parallel execution", "Run independent tasks simultaneously.")}</section><section class="panel"><div class="panel-head"><h3>AI provider & model</h3></div><label class="config-label">Provider<select id="aiProvider">${providerOptions.map(p=>`<option value="${p.id}" ${provider===p.id?"selected":""}>${p.name}${S.aiProviders?.[p.id]?.configured?" · Connected":" · Key required"}</option>`).join("")}</select></label><label class="config-label">Model<select id="aiModel">${models.map(m=>`<option value="${esc(m)}" ${S.aiSelection?.model===m?"selected":""}>${esc(m)}</option>`).join("")}</select></label><button class="btn secondary" data-action="refresh-models" data-provider="${provider}">↻ Refresh latest models</button><p class="muted" style="font-size:10px;line-height:1.6">Models load from the provider's live catalogue. API keys are configured below by the administrator.</p><div class="setting-row"><span>API status<small>${S.aiProviders?.[provider]?.configured?"Key detected on server":"Provider key not configured"}</small></span><span class="status ${S.aiProviders?.[provider]?.configured?"online":"pending"}">${S.aiProviders?.[provider]?.configured?"Ready":"Setup needed"}</span></div><div class="setting-row"><span>Storage<small>${S.online ? "Server database" : "Browser only"}</small></span><span class="status ${S.online ? "online" : "pending"}">${S.online ? "API connected" : "Offline demo"}</span></div></section><section class="panel"><div class="panel-head"><h3>Workspace tools</h3></div><div class="toolbar"><button class="btn secondary" data-action="provider-info">Provider setup guide</button><button class="btn secondary danger-text" data-action="reset-data">${icon("rotate-ccw")} Reset demo data</button></div></section>${renderAdminPanels()}</div>`;
+  const provider = S.aiSelection?.provider || "openai", models = S.aiProviders?.[provider]?.models || [], modelError = S.aiProviders?.[provider]?.error || "";
+  return `${heading("Settings", "Configure your workspace, AI engine and appearance.")}<div class="settings-grid"><section class="panel"><div class="panel-head"><h3>Company preferences</h3></div>${row("autoAssign", "Automatic task assignment", "Maya turns Command Center requests into tasks.")}${row("requireApproval", "Require CEO approval for external actions", "Pause sensitive actions until approved.")}${row("notifications", "Real-time notifications", "Show approvals and activity in the notification bell.")}${row("parallel", "Allow parallel execution", "Run independent tasks simultaneously.")}</section><section class="panel"><div class="panel-head"><h3>AI provider & model</h3></div><label class="config-label">Provider<select id="aiProvider">${providerOptions.map(p=>`<option value="${p.id}" ${provider===p.id?"selected":""}>${p.name}${S.aiProviders?.[p.id]?.configured?" · Connected":" · Key required"}</option>`).join("")}</select></label><label class="config-label">Model<select id="aiModel" ${models.length ? "" : "disabled"}>${models.length ? models.map(m=>`<option value="${esc(m)}" ${S.aiSelection?.model===m?"selected":""}>${esc(m)}</option>`).join("") : `<option>${S.aiProviders?.[provider]?.configured ? "No models available" : "Save an API key to load models"}</option>`}</select></label>${modelError ? `<p class="muted" style="font-size:11px;color:#f2b84b">${esc(modelError)}</p>` : ""}<button class="btn secondary" data-action="refresh-models" data-provider="${provider}">↻ Refresh latest models</button><p class="muted" style="font-size:10px;line-height:1.6">${models.length} model${models.length === 1 ? "" : "s"} loaded from the provider's live catalogue using the saved key.${currentUser?.role === "admin" ? "" : " API keys are configured by the administrator."}</p><div class="setting-row"><span>API status<small>${S.aiProviders?.[provider]?.configured?"Key detected on server":"Provider key not configured"}</small></span><span class="status ${S.aiProviders?.[provider]?.configured?"online":"pending"}">${S.aiProviders?.[provider]?.configured?"Ready":"Setup needed"}</span></div><div class="setting-row"><span>Storage<small>${S.online ? "Server database" : "Browser only"}</small></span><span class="status ${S.online ? "online" : "pending"}">${S.online ? "API connected" : "Offline demo"}</span></div></section><section class="panel"><div class="panel-head"><h3>Workspace tools</h3></div><div class="toolbar"><button class="btn secondary" data-action="provider-info">Provider setup guide</button><button class="btn secondary danger-text" data-action="reset-data">${icon("rotate-ccw")} Reset demo data</button></div></section>${renderAdminPanels()}</div>`;
 }
 
 // Office sprites: 4x4 sheets (rows: down, up, left, right · 4 walk frames per row), see /sprites.
@@ -299,7 +317,7 @@ function mountOffice() {
   if (!canvas || !window.NexusOffice) return;
   NexusOffice.mount(canvas, officePeople(), id => {
     const emp = S.employees.find(x => x.id == id);
-    if (emp) dialog({ title: `${emp.name} · ${emp.role}`, subtitle: `${emp.department} department`, body: `<div class="setting-row"><span>Status</span>${status(emp.status)}</div><div class="setting-row"><span>AI model</span><b>${esc(emp.model)}</b></div><div class="setting-row"><span>Tasks handled</span><b>${emp.tasks}</b></div><p class="muted" style="font-size:12px;line-height:1.6">${esc(emp.instructions || "No custom instructions.")}</p>` });
+    if (emp) dialog({ title: `${emp.name} · ${emp.role}`, subtitle: `${emp.department} department`, body: `<div class="setting-row"><span>Status</span>${status(emp.status)}</div>${statusControls(emp)}<div class="setting-row"><span>AI model</span><b>${esc(modelLabel(emp))}</b></div><div class="setting-row"><span>Tasks handled</span><b>${emp.tasks}</b></div><p class="muted" style="font-size:12px;line-height:1.6">${esc(emp.instructions || "No custom instructions.")}</p>` });
   });
 }
 function renderOffice() {
@@ -326,6 +344,20 @@ function renderStudio() {
 
 const renderers = { studio: renderStudio, dashboard: renderDashboard, office: renderOffice, employees: renderEmployees, departments: renderDepartments, projects: renderProjects, tasks: renderTasks, workflow: renderWorkflow, command: renderCommand, activity: renderActivity, approvals: renderApprovals, analytics: renderAnalytics, settings: renderSettings };
 const pageNames = { studio: "AI Studio", dashboard: "Dashboard", employees: "Employees", departments: "Departments", projects: "Projects", tasks: "Tasks", workflow: "Workflow Builder", command: "Command Center", activity: "Live Activity", approvals: "Approvals", analytics: "Analytics", settings: "Settings", office: "Virtual Office" };
+function updateWorkspaceChip() {
+  const name = S.settings?.workspaceName || "Nexus Workspace", tag = S.settings?.workspaceTagline ?? "Workforce OS";
+  const n = $("#workspaceName"), t = $("#workspaceTagline"), i = $("#workspaceInitial");
+  if (n) n.textContent = name; if (t) t.textContent = tag || `${S.employees.length} AI employee${S.employees.length === 1 ? "" : "s"}`; if (i) i.textContent = (name.trim()[0] || "N").toUpperCase();
+}
+function openWorkspace() {
+  const admin = currentUser?.role === "admin", done = S.tasks.filter(t => t.status === "completed").length;
+  dialog({
+    title: S.settings?.workspaceName || "Nexus Workspace", subtitle: admin ? "Rename your workspace." : "Workspace overview",
+    body: `<div class="setting-row"><span>AI employees</span><b>${S.employees.length}</b></div><div class="setting-row"><span>Projects</span><b>${S.projects.length}</b></div><div class="setting-row"><span>Tasks completed</span><b>${done} of ${S.tasks.length}</b></div><div class="setting-row"><span>Signed in as</span><b>${esc(currentUser?.email || "")}</b></div>`,
+    fields: admin ? [{ name: "workspaceName", label: "Workspace name", value: S.settings?.workspaceName || "Nexus Workspace", required: true }, { name: "workspaceTagline", label: "Tagline", value: S.settings?.workspaceTagline ?? "Workforce OS" }] : [],
+    submit: "Save", onSubmit: admin ? async v => { S.settings = await api("/settings", { method: "PATCH", body: { workspaceName: v.workspaceName.trim(), workspaceTagline: v.workspaceTagline.trim() } }); updateWorkspaceChip(); toast("Workspace updated"); } : undefined
+  });
+}
 function render(page = currentPage) {
   if (page !== "workflow") wfDraft = null;
   currentPage = renderers[page] ? page : "dashboard";
@@ -333,7 +365,7 @@ function render(page = currentPage) {
   $("#pageContent").innerHTML = renderers[currentPage]();
   if (currentPage === "office") mountOffice(); else if (window.NexusOffice) NexusOffice.stop();
   $$(".nav-link").forEach(b => b.classList.toggle("active", b.dataset.page === currentPage));
-  $("#employeeNavCount").textContent = S.employees.length;
+  $("#employeeNavCount").textContent = S.employees.length; updateWorkspaceChip();
   $("#approvalNavCount").textContent = S.approvals.length;
   const bell = $("#bellDot"); if (bell) bell.style.display = S.settings.notifications && S.approvals.length ? "block" : "none";
   updateStatusPill();
@@ -352,6 +384,14 @@ function render(page = currentPage) {
 }
 
 /* ---------- Employee modal (static markup in index.html) ---------- */
+function fillEmployeeModels(emp) {
+  const select = $("#employeeModel"), current = emp?.model ? `${emp.provider || ""}|${emp.model}` : "";
+  const groups = Object.entries(S.aiProviders || {}).filter(([, v]) => v.configured && v.models?.length).map(([name, v]) => `<optgroup label="${esc(PROVIDER_NAMES[name] || name)}">${v.models.map(m => `<option value="${esc(name)}|${esc(m)}">${esc(m)}</option>`).join("")}</optgroup>`).join("");
+  const legacy = current && !select.querySelector(`[value="${CSS.escape(current)}"]`) && !groups.includes(`value="${esc(current)}"`) ? `<option value="${esc(current)}">${esc(emp.model)} (not in current catalogue)</option>` : "";
+  select.innerHTML = `<option value="">Workspace default (set in Settings)</option>${legacy}${groups}`;
+  select.value = current;
+  const hint = $("#employeeModelHint"); if (hint) hint.textContent = groups ? "Models come from the API keys saved in Settings." : "No provider key is connected yet. Add one in Settings to choose a model.";
+}
 function openEmployeeModal(emp = null) {
   rememberFocus();
   $("#employeeForm").reset();
@@ -359,7 +399,7 @@ function openEmployeeModal(emp = null) {
   $("#employeeName").value = emp?.name || "";
   $("#employeeRole").value = emp?.role || "";
   $("#employeeDepartment").value = emp?.department || "Development";
-  $("#employeeModel").value = emp?.model || "GPT-4.1";
+  fillEmployeeModels(emp);
   $("#employeeInstructions").value = emp?.instructions || "";
   $("#modalTitle").textContent = emp ? "Edit employee" : "Add AI employee";
   $("#modalSubtitle").textContent = emp ? "Update employee profile and configuration." : "Create a new member of your AI workforce.";
@@ -498,9 +538,9 @@ async function runAction(action, source = null) {
   else if (action === "rename-workflow") dialog({ title: "Rename workflow", fields: [{ name: "name", label: "Workflow name", required: true, value: wfDraft.name }], onSubmit: v => { wfDraft.name = v.name.trim(); render("workflow"); } });
   else if (action === "office-tour") toast("Welcome to NEXUS HQ. Select an employee to inspect their workstation.");
   else if (action === "provider-info") dialog({ title: "Connect an AI provider", subtitle: "Server-side setup", body: `<p class="muted" style="font-size:12px;line-height:1.7">1. In Vercel (Project Settings → Environment Variables) or your local <code>.env</code>, set <code>OPENAI_API_KEY</code>.<br>2. Optionally set <code>OPENAI_MODEL</code> and <code>OPENAI_BASE_URL</code> for any OpenAI-compatible provider.<br>3. Redeploy or restart. Command Center will switch from the built-in planner to your model automatically.<br><br>Keys stay on the server and are never exposed to the browser.</p>` });
-  else if (action === "save-key") { const provider = source?.dataset.provider; const field = document.getElementById(`key-${provider}`); if (!field?.value.trim()) return toast("Enter an API key first"); await api(`/admin/ai-keys/${provider}`, { method: "PUT", body: { apiKey: field.value.trim() } }); field.value = ""; const data = await api("/bootstrap"); S.aiProviders = data.aiProviders; render("settings"); toast(`${provider} key saved securely`); }
-  else if (action === "remove-key") { const provider = source?.dataset.provider; await api(`/admin/ai-keys/${provider}`, { method: "DELETE" }); const data = await api("/bootstrap"); S.aiProviders = data.aiProviders; render("settings"); toast(`${provider} key removed`); }
-  else if (action === "refresh-models") { const provider = source?.dataset.provider; const data = await api(`/ai/models/${provider}`); S.aiProviders[provider] = { ...(S.aiProviders[provider] || {}), configured: true, models: data.models }; if (!data.models.includes(S.aiSelection?.model)) S.aiSelection.model = data.models[0] || ""; render("settings"); toast(`${data.models.length} models loaded`); }
+  else if (action === "save-key") { const provider = source?.dataset.provider; const field = document.getElementById(`key-${provider}`); if (!field?.value.trim()) return toast("Enter an API key first"); await api(`/admin/ai-keys/${provider}`, { method: "PUT", body: { apiKey: field.value.trim() } }); field.value = ""; const data = await api("/bootstrap"); S.aiProviders = data.aiProviders; await loadModels(true); render("settings"); const v = S.aiProviders[provider]; toast(v?.error ? `Key saved, but: ${v.error}` : `${provider} key saved · ${v?.models?.length || 0} models loaded`); }
+  else if (action === "remove-key") { const provider = source?.dataset.provider; await api(`/admin/ai-keys/${provider}`, { method: "DELETE" }); const data = await api("/bootstrap"); S.aiProviders = data.aiProviders; await loadModels(true); render("settings"); toast(`${provider} key removed`); }
+  else if (action === "refresh-models") { await loadModels(true); render("settings"); const v = S.aiProviders[source?.dataset.provider]; toast(v?.error ? v.error : `${v?.models?.length || 0} models loaded`); }
   else if (action === "logout") { try { await api("/auth/logout", { method: "POST" }); } catch (_) { /* token is dropped locally either way */ } localStorage.removeItem(AUTH_KEY); authToken = ""; location.reload(); }
   else if (action === "delete-user") { const id = source?.dataset.userId; confirmBox("Remove account?", "This user will no longer be able to sign in.", async () => { await api(`/admin/users/${id}`, { method: "DELETE" }); await loadAdminUsers(); toast("Account removed"); }, "Remove"); }
   else if (action === "reset-data") confirmBox("Reset workspace data?", "This restores the starter employees, tasks, projects and approvals. User accounts, AI keys and the audit log are kept. This cannot be undone.", async () => {
@@ -521,6 +561,13 @@ document.addEventListener("click", async e => {
     const download = t.closest("[data-download-artifact]"); if (download) { const response = await fetch(`/api/artifacts/${encodeURIComponent(download.dataset.downloadArtifact)}/download`, { headers: authToken ? { Authorization: `Bearer ${authToken}` } : {} }); if (!response.ok) throw new Error("Artifact download failed"); const blob = await response.blob(); const url = URL.createObjectURL(blob); const a = document.createElement("a"); a.href = url; a.download = S.artifacts.find(x => x.id === download.dataset.downloadArtifact)?.name || "nexus-deliverable"; a.click(); URL.revokeObjectURL(url); return; }
     const nav = t.closest("[data-page]"); if (nav) { closePopovers(); render(nav.dataset.page); if (nav.dataset.page === "settings") loadAdminUsers(); $("#sidebar").classList.remove("open"); return; }
     const edit = t.closest("[data-edit]"); if (edit) return openEmployeeModal(S.employees.find(x => x.id == edit.dataset.edit));
+    if (t.closest("[data-workspace]")) return openWorkspace();
+    const setSt = t.closest("[data-set-status]");
+    if (setSt) {
+      const [id, next] = setSt.dataset.setStatus.split(":"); const emp = S.employees.find(x => x.id == id);
+      if (!emp || emp.status === next) return;
+      await updateRecord("employees", emp.id, { status: next }, ["play", x => `${x.name} is now ${x.status}`]); render(); return toast(`${emp.name} is now ${next}`);
+    }
     const tog = t.closest("[data-toggle]");
     if (tog) { const emp = S.employees.find(x => x.id == tog.dataset.toggle); await updateRecord("employees", emp.id, { status: emp.status === "paused" ? "online" : "paused" }, ["pause", x => `${x.name} is now ${x.status}`]); render(); return toast("Employee status updated"); }
     const act = t.closest("[data-action]"); if (act) { closePopovers(); return await runAction(act.dataset.action, act); }
@@ -575,9 +622,11 @@ document.addEventListener("change", async e => {
 });
 document.addEventListener("change", e => {
   if (e.target.id === "aiProvider") {
-    const provider = e.target.value;
-    S.aiSelection = { provider, model: ({openai:"gpt-4.1-mini",groq:"llama-3.3-70b-versatile",gemini:"gemini-2.5-flash"})[provider] };
-    render("settings"); persist(); api(`/ai/models/${provider}`).then(data => { S.aiProviders[provider] = { ...(S.aiProviders[provider] || {}), configured: true, models: data.models }; S.aiSelection.model = data.models[0] || ""; render("settings"); }).catch(err => toast(err.message)); toast("AI provider selected");
+    const provider = e.target.value, list = S.aiProviders?.[provider]?.models || [];
+    S.aiSelection = { provider, model: list.includes(PROVIDER_DEFAULT[provider]) ? PROVIDER_DEFAULT[provider] : (list[0] || "") };
+    persist(); render("settings");
+    if (S.aiProviders?.[provider]?.configured && !list.length) loadModels(true).then(() => { const l = S.aiProviders[provider]?.models || []; S.aiSelection.model = l.includes(PROVIDER_DEFAULT[provider]) ? PROVIDER_DEFAULT[provider] : (l[0] || ""); persist(); render("settings"); });
+    toast("AI provider selected");
   }
   if (e.target.id === "aiModel") { S.aiSelection = { ...(S.aiSelection || {}), model: e.target.value }; persist(); toast("AI model selected"); }
 });
@@ -610,10 +659,11 @@ document.addEventListener("keydown", e => {
   else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
 });
 
+const splitModel = v => { const i = v.indexOf("|"); return i < 0 ? { provider: "", model: "" } : { provider: v.slice(0, i), model: v.slice(i + 1) }; };
 $("#employeeForm").addEventListener("submit", async e => {
   e.preventDefault();
   const id = $("#employeeId").value;
-  const data = { name: $("#employeeName").value.trim(), role: $("#employeeRole").value.trim(), department: $("#employeeDepartment").value, model: $("#employeeModel").value, instructions: $("#employeeInstructions").value.trim() };
+  const data = { name: $("#employeeName").value.trim(), role: $("#employeeRole").value.trim(), department: $("#employeeDepartment").value, ...splitModel($("#employeeModel").value), instructions: $("#employeeInstructions").value.trim() };
   try {
     if (id) { await updateRecord("employees", id, data, ["users", x => `${x.name}'s profile was updated`]); toast("Employee updated"); }
     else { await createRecord("employees", { ...data, status: "online", tasks: 0 }, "users", r => `${r.name} joined as ${r.role}`); toast("Employee created"); }
@@ -653,6 +703,7 @@ async function boot() {
     currentUser = data.user || currentUser;
     render();
     if (currentUser?.role === "admin") loadAdminUsers();
+    loadModels().then(() => { if (["settings", "employees"].includes(currentPage)) render(); });
   } catch (error) {
     localStorage.removeItem(AUTH_KEY); authToken = ""; showLogin(error.message || "Please sign in.");
   }
