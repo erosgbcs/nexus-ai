@@ -11,7 +11,10 @@ async function providerKey(db, providerName) {
   if (!key) { const e = new Error(`Configure the ${providerName} API key in Settings first.`); e.status = 503; throw e; }
   return key;
 }
-async function completion(db, selection, messages, maxTokens = 5000, timeoutMs = 55000) {
+// Vercel kills the function at maxDuration (60s in vercel.json); keep every model call safely below that.
+const MAX_MODEL_TIMEOUT_MS = 45000;
+async function completion(db, selection, messages, maxTokens = 5000, requestedTimeoutMs = 40000) {
+  const timeoutMs = Math.min(requestedTimeoutMs, MAX_MODEL_TIMEOUT_MS);
   const providerName = PROVIDERS[selection?.provider] ? selection.provider : 'openai';
   const provider = PROVIDERS[providerName];
   const key = await providerKey(db, providerName);

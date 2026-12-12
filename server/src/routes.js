@@ -1,8 +1,9 @@
 const express = require('express');
 const crypto = require('node:crypto');
-const { readStore, updateStore, resetStore } = require('./store');
+const { readStore, updateStore, writeStore, pingStore, getSeed } = require('./store');
+const { rateLimit } = require('./ratelimit');
 const { respond, executeTask, PROVIDERS } = require('./ai');
-const { ADMIN_EMAIL, makePasswordHash, verifyPassword, signToken, verifyToken, encryptSecret, decryptSecret } = require('./security');
+const { ADMIN_EMAIL, burnPasswordCheck, makePasswordHash, verifyPassword, signToken, verifyToken, encryptSecret, decryptSecret } = require('./security');
 const { completion, buildProject, makeZip, searchWeb, runSandbox } = require('./tools');
 
 const router = express.Router();
@@ -14,6 +15,18 @@ const text = (v, max = 400) => (typeof v === 'string' ? v.trim().slice(0, max) :
 const bad = message => Object.assign(new Error(message), { status: 400 });
 const wrap = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
+// Append-only audit trail of security-relevant actions (kept to the newest 500 entries).
+function auditEntry(db, req, action, detail = '', actor) {
+  db.audit.unshift({ id: crypto.randomUUID(), at: new Date().toISOString(), action, detail: String(detail).slice(0, 300), actor: actor || req.user?.email || 'anonymous', ip: req.ip || '' });
+  db.audit = db.audit.slice(0, 500);
+}
+const audit = (req, action, detail, actor) => updateStore(db => { auditEntry(db, req, action, detail, actor); }).catch(error => console.error(JSON.stringify({ level: 'error', msg: 'audit write failed', error: error.message })));
+
+const loginLimiter = rateLimit({ name: 'login', windowMs: 15 * 60_000, max: 10, key: req => `${req.ip}:${String(req.body?.email || '').toLowerCase().slice(0, 254)}`, message: 'Too many sign-in attempts. Wait 15 minutes and try again.' });
+const loginIpLimiter = rateLimit({ name: 'login-ip', windowMs: 15 * 60_000, max: 40, message: 'Too many sign-in attempts from this network. Wait 15 minutes and try again.' });
+// Anything that spends AI credits or calls an outside service is limited per signed-in user.
+const aiLimiter = rateLimit({ name: 'ai', windowMs: 60_000, max: 20, key: req => req.user?.id || req.ip, message: 'AI requests are limited to 20 per minute. Please wait a moment.' });
+
 const authRequired = wrap(async (req, res, next) => {
   const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
   const session = verifyToken(token);
@@ -21,6 +34,7 @@ const authRequired = wrap(async (req, res, next) => {
   const db = await readStore();
   const user = db.users.find(item => item.id === session.sub && item.email === session.email);
   if (!user) return res.status(401).json({ error: 'Account no longer exists.' });
+  if (user.sessionsValidAfter && (session.iat || 0) * 1000 < user.sessionsValidAfter) return res.status(401).json({ error: 'Please sign in again.' });
   req.user = { id: user.id, email: user.email, name: user.name, role: user.role };
   next();
 });
@@ -28,24 +42,46 @@ const adminOnly = (req, res, next) => req.user?.role === 'admin' && req.user.ema
 async function ensureAdmin() {
   const password = process.env.ADMIN_PASSWORD;
   if (!password || password.length < 12) throw Object.assign(new Error('Set ADMIN_PASSWORD to a strong password of at least 12 characters before signing in as admin.'), { status: 503 });
+  // Only touch the database when the administrator account does not exist yet.
+  if ((await readStore()).users.some(u => u.email === ADMIN_EMAIL)) return;
   await updateStore(async db => {
     let admin = db.users.find(u => u.email === ADMIN_EMAIL);
     if (!admin) db.users.push({ id: 'admin', email: ADMIN_EMAIL, name: 'Administrator', role: 'admin', passwordHash: await makePasswordHash(password), createdAt: new Date().toISOString() });
   });
 }
 
-router.post('/auth/login', wrap(async (req, res) => {
+// Public health probe: confirms the function is up and the database really answers. No auth, no secrets.
+router.get('/health', wrap(async (_req, res) => {
+  try {
+    const storage = await pingStore();
+    res.json({ status: 'ok', service: 'nexus-api', storage, timestamp: new Date().toISOString() });
+  } catch (error) {
+    console.error(JSON.stringify({ level: 'error', msg: 'health check failed', error: error.message }));
+    res.status(503).json({ status: 'degraded', service: 'nexus-api', timestamp: new Date().toISOString() });
+  }
+}));
+
+router.post('/auth/login', loginIpLimiter, loginLimiter, wrap(async (req, res) => {
   await ensureAdmin();
   const email = text(req.body?.email, 254).toLowerCase();
-  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  const password = typeof req.body?.password === 'string' ? req.body.password.slice(0, 1024) : '';
   const db = await readStore();
   const user = db.users.find(u => u.email === email);
-  if (!user || !(await verifyPassword(password, user.passwordHash))) return res.status(401).json({ error: 'Invalid email or password.' });
+  if (!user) await burnPasswordCheck(password);
+  if (!user || !(await verifyPassword(password, user.passwordHash))) {
+    await audit(req, 'auth.login_failed', email || '(blank)', email || 'anonymous');
+    return res.status(401).json({ error: 'Invalid email or password.' });
+  }
   const safe = { id: user.id, email: user.email, name: user.name, role: user.role };
+  await audit(req, 'auth.login', '', user.email);
   res.json({ token: signToken(safe), user: safe });
 }));
 router.get('/auth/me', authRequired, (req, res) => res.json({ user: req.user }));
-router.post('/auth/logout', authRequired, (_req, res) => res.json({ ok: true }));
+// Logging out revokes every token issued before now for this account.
+router.post('/auth/logout', authRequired, wrap(async (req, res) => {
+  await updateStore(db => { const user = db.users.find(u => u.id === req.user.id); if (user) user.sessionsValidAfter = Date.now(); auditEntry(db, req, 'auth.logout'); });
+  res.json({ ok: true });
+}));
 router.use(authRequired);
 router.get('/admin/users', adminOnly, wrap(async (_req, res) => {
   const db = await readStore();
@@ -60,13 +96,14 @@ router.post('/admin/users', adminOnly, wrap(async (req, res) => {
     if (db.users.some(u => u.email === email)) throw Object.assign(bad('An account with this email already exists.'), { status: 409 });
     const created = { id: crypto.randomUUID(), email, name, role: 'user', passwordHash: await makePasswordHash(password), createdAt: new Date().toISOString() };
     db.users.push(created);
+    auditEntry(db, req, 'admin.user_create', email);
     return { id: created.id, email, name, role: created.role, createdAt: created.createdAt };
   });
   res.status(201).json(user);
 }));
 router.delete('/admin/users/:id', adminOnly, wrap(async (req, res) => {
   if (req.params.id === 'admin') throw bad('The administrator account cannot be deleted.');
-  const removed = await updateStore(db => { const i = db.users.findIndex(u => u.id === req.params.id && u.role !== 'admin'); if (i < 0) return false; db.users.splice(i, 1); return true; });
+  const removed = await updateStore(db => { const i = db.users.findIndex(u => u.id === req.params.id && u.role !== 'admin'); if (i < 0) return false; auditEntry(db, req, 'admin.user_delete', db.users[i].email); db.users.splice(i, 1); return true; });
   if (!removed) return res.status(404).json({ error: 'Account not found.' });
   res.status(204).end();
 }));
@@ -75,15 +112,16 @@ router.put('/admin/ai-keys/:provider', adminOnly, wrap(async (req, res) => {
   if (!PROVIDERS[provider]) throw bad('Unsupported AI provider.');
   const key = typeof req.body?.apiKey === 'string' ? req.body.apiKey.trim() : '';
   if (key.length < 12 || key.length > 500) throw bad('Enter a valid API key.');
-  await updateStore(db => { db.aiKeys[provider] = encryptSecret(key); });
+  await updateStore(db => { db.aiKeys[provider] = encryptSecret(key); auditEntry(db, req, 'admin.ai_key_set', provider); });
   res.json({ provider, configured: true });
 }));
 router.delete('/admin/ai-keys/:provider', adminOnly, wrap(async (req, res) => {
   if (!PROVIDERS[req.params.provider]) throw bad('Unsupported AI provider.');
-  await updateStore(db => { delete db.aiKeys[req.params.provider]; });
+  await updateStore(db => { delete db.aiKeys[req.params.provider]; auditEntry(db, req, 'admin.ai_key_remove', req.params.provider); });
   res.json({ provider: req.params.provider, configured: false });
 }));
-router.get('/ai/models/:provider', wrap(async (req, res) => {
+router.get('/admin/audit', adminOnly, wrap(async (_req, res) => res.json((await readStore()).audit.slice(0, 100))));
+router.get('/ai/models/:provider', aiLimiter, wrap(async (req, res) => {
   const provider = PROVIDERS[req.params.provider];
   if (!provider) throw bad('Unsupported AI provider.');
   const db = await readStore();
@@ -158,7 +196,6 @@ function logActivity(db, icon, title, detail = '') {
   db.activity.unshift({ id: Date.now() + Math.floor(Math.random() * 1000), icon, title, detail, createdAt: new Date().toISOString() });
   db.activity = db.activity.slice(0, 100);
 }
-router.get('/health', (_req, res) => res.json({ status: 'ok', service: 'nexus-api', aiProvider: process.env.OPENAI_API_KEY ? 'openai-compatible' : 'built-in-planner', timestamp: new Date().toISOString() }));
 
 router.get('/overview', wrap(async (_req, res) => {
   const db = await readStore();
@@ -241,7 +278,7 @@ for (const [collection, schema] of Object.entries(schemas)) {
 }
 
 // Execute assigned work with the configured model and persist the deliverable on the task.
-router.post('/tasks/:id/run', wrap(async (req, res) => {
+router.post('/tasks/:id/run', aiLimiter, wrap(async (req, res) => {
   const id = Number(req.params.id);
   const started = await updateStore(db => {
     const task = db.tasks.find(t => t.id === id);
@@ -341,7 +378,7 @@ router.patch('/settings', wrap(async (req, res) => {
 }));
 
 router.get('/chat', wrap(async (_req, res) => res.json((await readStore()).chat.slice(-50))));
-router.post('/chat', wrap(async (req, res) => {
+router.post('/chat', aiLimiter, wrap(async (req, res) => {
   const message = text(req.body?.message, 2000);
   if (!message) throw bad('message is required.');
   const db = await readStore();
@@ -367,25 +404,25 @@ router.post('/chat', wrap(async (req, res) => {
 
 
 // Autonomous developer: the model produces a bounded project file set, which is packaged for download.
-router.post('/developer/build', wrap(async (req, res) => {
+router.post('/developer/build', aiLimiter, wrap(async (req, res) => {
   const prompt = text(req.body?.prompt, 5000);
   if (!prompt) throw bad('Describe the project you want built.');
   const db = await readStore();
   const project = await buildProject(db, { provider: req.body?.provider, model: req.body?.model }, prompt);
   const zip = makeZip(project.files);
   const artifact = { id: crypto.randomUUID(), name: `${project.projectName}.zip`, mimeType: 'application/zip', size: zip.length, contentBase64: zip.toString('base64'), createdAt: new Date().toISOString(), description: project.notes };
-  await updateStore(store => { store.artifacts.unshift(artifact); store.artifacts = store.artifacts.slice(0, 20); logActivity(store, 'code', 'AI developer generated a project', artifact.name); });
+  await updateStore(store => { store.artifacts.unshift(artifact); store.artifacts = store.artifacts.slice(0, 20); logActivity(store, 'code', 'AI developer generated a project', artifact.name); auditEntry(store, req, 'developer.build', artifact.name); });
   res.status(201).json({ artifact: { id: artifact.id, name: artifact.name, size: artifact.size, createdAt: artifact.createdAt }, files: project.files.map(f => f.path), notes: project.notes, provider: project.provider, model: project.model });
 }));
 
 // All code execution is delegated to the remote Piston sandbox; source is never eval'd in this server.
-router.post('/developer/execute', wrap(async (req, res) => {
+router.post('/developer/execute', aiLimiter, wrap(async (req, res) => {
   const result = await runSandbox(text(req.body?.language, 20), req.body?.code, req.body?.stdin || '');
-  await updateStore(db => logActivity(db, 'terminal', `Sandbox executed ${result.language} code`, `Exit code: ${result.code}`));
+  await updateStore(db => { logActivity(db, 'terminal', `Sandbox executed ${result.language} code`, `Exit code: ${result.code}`); auditEntry(db, req, 'developer.execute', result.language); });
   res.json(result);
 }));
 
-router.post('/research/search', wrap(async (req, res) => {
+router.post('/research/search', aiLimiter, wrap(async (req, res) => {
   const query = text(req.body?.query, 500);
   if (!query) throw bad('Enter a research question.');
   const result = await searchWeb(query);
@@ -394,7 +431,7 @@ router.post('/research/search', wrap(async (req, res) => {
 }));
 
 // Sequential multi-agent delegation with durable progress records and a final human-review gate.
-router.post('/agents/run', wrap(async (req, res) => {
+router.post('/agents/run', aiLimiter, wrap(async (req, res) => {
   const title = text(req.body?.title, 180) || 'AI team assignment';
   const brief = text(req.body?.brief, 4000);
   const ids = Array.isArray(req.body?.employeeIds) ? req.body.employeeIds.slice(0, 3).map(Number) : [];
@@ -444,7 +481,17 @@ router.get('/artifacts/:id/download', wrap(async (req, res) => {
   res.setHeader('Content-Length', data.length); res.send(data);
 }));
 
-router.post('/reset', wrap(async (_req, res) => { const before = await readStore(); const seed = await resetStore(); seed.users = before.users || []; seed.aiKeys = before.aiKeys || {}; seed.artifacts = before.artifacts || []; seed.agentRuns = before.agentRuns || []; await require('./store').writeStore(seed); res.json({ ok: true }); }));
+// Destructive: restores the starter workspace. Administrator only, always audited, and switched off
+// in production unless ALLOW_RESET=true is set explicitly. Accounts, AI keys, artifacts, runs and the audit log are kept.
+router.post('/reset', adminOnly, wrap(async (req, res) => {
+  if (process.env.NODE_ENV === 'production' && process.env.ALLOW_RESET !== 'true') return res.status(403).json({ error: 'Resetting is disabled in production. Set ALLOW_RESET=true to enable it.' });
+  const before = await readStore();
+  const seed = getSeed();
+  seed.users = before.users || []; seed.aiKeys = before.aiKeys || {}; seed.artifacts = before.artifacts || []; seed.agentRuns = before.agentRuns || []; seed.audit = before.audit || [];
+  auditEntry(seed, req, 'admin.reset', 'Starter workspace restored');
+  await writeStore(seed);
+  res.json({ ok: true });
+}));
 
 router.use((_req, res) => res.status(404).json({ error: 'Not found.' }));
 

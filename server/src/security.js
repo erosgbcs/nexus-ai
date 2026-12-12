@@ -53,7 +53,7 @@ function verifyToken(token) {
     const payload = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'));
     const now = Math.floor(Date.now() / 1000);
     if (!payload.sub || !payload.email || !Number.isInteger(payload.exp) || payload.exp <= now || payload.iat > now + 60) return null;
-    return { sub: String(payload.sub), email: String(payload.email).toLowerCase() };
+    return { sub: String(payload.sub), email: String(payload.email).toLowerCase(), iat: payload.iat };
   } catch (_) { return null; }
 }
 
@@ -79,4 +79,11 @@ function decryptSecret(value) {
   return Buffer.concat([decipher.update(Buffer.from(dataText, 'base64url')), decipher.final()]).toString('utf8');
 }
 
-module.exports = { ADMIN_EMAIL, makePasswordHash, verifyPassword, signToken, verifyToken, encryptSecret, decryptSecret };
+// Verifying against a throwaway hash for unknown emails keeps login timing the same either way.
+let dummyHash;
+async function burnPasswordCheck(password) {
+  dummyHash = dummyHash || await makePasswordHash(crypto.randomBytes(12).toString('hex'));
+  await verifyPassword(password, dummyHash);
+}
+
+module.exports = { ADMIN_EMAIL, burnPasswordCheck, makePasswordHash, verifyPassword, signToken, verifyToken, encryptSecret, decryptSecret };
