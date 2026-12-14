@@ -74,11 +74,14 @@ function failStaleRuns(db) {
 async function ensureAdmin() {
   const password = process.env.ADMIN_PASSWORD;
   if (!password || password.length < 12) throw Object.assign(new Error('Set ADMIN_PASSWORD to a strong password of at least 12 characters before signing in as admin.'), { status: 503 });
-  // Only touch the database when the administrator account does not exist yet.
-  if ((await readStore()).users.some(u => u.email === ADMIN_EMAIL)) return;
-  await updateStore(async db => {
-    let admin = db.users.find(u => u.email === ADMIN_EMAIL);
-    if (!admin) db.users.push({ id: 'admin', email: ADMIN_EMAIL, name: 'Administrator', role: 'admin', passwordHash: await makePasswordHash(password), createdAt: new Date().toISOString() });
+  // ADMIN_PASSWORD is the source of truth: create the admin if missing, or re-sync the stored hash if the env var changed.
+  const existing = (await readStore()).users.find(u => u.email === ADMIN_EMAIL);
+  if (existing && await verifyPassword(password, existing.passwordHash)) return;
+  const passwordHash = await makePasswordHash(password);
+  await updateStore(db => {
+    const admin = db.users.find(u => u.email === ADMIN_EMAIL);
+    if (!admin) db.users.push({ id: 'admin', email: ADMIN_EMAIL, name: 'Administrator', role: 'admin', passwordHash, createdAt: new Date().toISOString() });
+    else { admin.passwordHash = passwordHash; admin.sessionsValidAfter = Date.now(); }
   });
 }
 
